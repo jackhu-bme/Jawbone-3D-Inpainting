@@ -1,0 +1,852 @@
+{
+    "training": [
+        {
+            "image": "teeth_img/317.nii.gz",
+            "label": "teeth_mask/317.nii.gz"
+        },
+        {
+            "image": "teeth_img/26.nii.gz",
+            "label": "teeth_mask/26.nii.gz"
+        },
+        {
+            "image": "teeth_img/98.nii.gz",
+            "label": "teeth_mask/98.nii.gz"
+        },
+        {
+            "image": "teeth_img/130.nii.gz",
+            "label": "teeth_mask/130.nii.gz"
+        },
+        {
+            "image": "teeth_img/200.nii.gz",
+            "label": "teeth_mask/200.nii.gz"
+        },
+        {
+            "image": "teeth_img/3.nii.gz",
+            "label": "teeth_mask/3.nii.gz"
+        },
+        {
+            "image": "teeth_img/92.nii.gz",
+            "label": "teeth_mask/92.nii.gz"
+        },
+        {
+            "image": "teeth_img/63.nii.gz",
+            "label": "teeth_mask/63.nii.gz"
+        },
+        {
+            "image": "teeth_img/106.nii.gz",
+            "label": "teeth_mask/106.nii.gz"
+        },
+        {
+            "image": "teeth_img/109.nii.gz",
+            "label": "teeth_mask/109.nii.gz"
+        },
+        {
+            "image": "teeth_img/325.nii.gz",
+            "label": "teeth_mask/325.nii.gz"
+        },
+        {
+            "image": "teeth_img/306.nii.gz",
+            "label": "teeth_mask/306.nii.gz"
+        },
+        {
+            "image": "teeth_img/279.nii.gz",
+            "label": "teeth_mask/279.nii.gz"
+        },
+        {
+            "image": "teeth_img/8.nii.gz",
+            "label": "teeth_mask/8.nii.gz"
+        },
+        {
+            "image": "teeth_img/35.nii.gz",
+            "label": "teeth_mask/35.nii.gz"
+        },
+        {
+            "image": "teeth_img/86.nii.gz",
+            "label": "teeth_mask/86.nii.gz"
+        },
+        {
+            "image": "teeth_img/29.nii.gz",
+            "label": "teeth_mask/29.nii.gz"
+        },
+        {
+            "image": "teeth_img/13.nii.gz",
+            "label": "teeth_mask/13.nii.gz"
+        },
+        {
+            "image": "teeth_img/167.nii.gz",
+            "label": "teeth_mask/167.nii.gz"
+        },
+        {
+            "image": "teeth_img/205.nii.gz",
+            "label": "teeth_mask/205.nii.gz"
+        },
+        {
+            "image": "teeth_img/185.nii.gz",
+            "label": "teeth_mask/185.nii.gz"
+        },
+        {
+            "image": "teeth_img/304.nii.gz",
+            "label": "teeth_mask/304.nii.gz"
+        },
+        {
+            "image": "teeth_img/216.nii.gz",
+            "label": "teeth_mask/216.nii.gz"
+        },
+        {
+            "image": "teeth_img/145.nii.gz",
+            "label": "teeth_mask/145.nii.gz"
+        },
+        {
+            "image": "teeth_img/250.nii.gz",
+            "label": "teeth_mask/250.nii.gz"
+        },
+        {
+            "image": "teeth_img/242.nii.gz",
+            "label": "teeth_mask/242.nii.gz"
+        },
+        {
+            "image": "teeth_img/270.nii.gz",
+            "label": "teeth_mask/270.nii.gz"
+        },
+        {
+            "image": "teeth_img/207.nii.gz",
+            "label": "teeth_mask/207.nii.gz"
+        },
+        {
+            "image": "teeth_img/292.nii.gz",
+            "label": "teeth_mask/292.nii.gz"
+        },
+        {
+            "image": "teeth_img/80.nii.gz",
+            "label": "teeth_mask/80.nii.gz"
+        },
+        {
+            "image": "teeth_img/115.nii.gz",
+            "label": "teeth_mask/115.nii.gz"
+        },
+        {
+            "image": "teeth_img/112.nii.gz",
+            "label": "teeth_mask/112.nii.gz"
+        },
+        {
+            "image": "teeth_img/47.nii.gz",
+            "label": "teeth_mask/47.nii.gz"
+        },
+        {
+            "image": "teeth_img/323.nii.gz",
+            "label": "teeth_mask/323.nii.gz"
+        },
+        {
+            "image": "teeth_img/40.nii.gz",
+            "label": "teeth_mask/40.nii.gz"
+        },
+        {
+            "image": "teeth_img/61.nii.gz",
+            "label": "teeth_mask/61.nii.gz"
+        },
+        {
+            "image": "teeth_img/79.nii.gz",
+            "label": "teeth_mask/79.nii.gz"
+        },
+        {
+            "image": "teeth_img/17.nii.gz",
+            "label": "teeth_mask/17.nii.gz"
+        },
+        {
+            "image": "teeth_img/39.nii.gz",
+            "label": "teeth_mask/39.nii.gz"
+        },
+        {
+            "image": "teeth_img/81.nii.gz",
+            "label": "teeth_mask/81.nii.gz"
+        },
+        {
+            "image": "teeth_img/23.nii.gz",
+            "label": "teeth_mask/23.nii.gz"
+        },
+        {
+            "image": "teeth_img/208.nii.gz",
+            "label": "teeth_mask/208.nii.gz"
+        },
+        {
+            "image": "teeth_img/284.nii.gz",
+            "label": "teeth_mask/284.nii.gz"
+        },
+        {
+            "image": "teeth_img/220.nii.gz",
+            "label": "teeth_mask/220.nii.gz"
+        },
+        {
+            "image": "teeth_img/129.nii.gz",
+            "label": "teeth_mask/129.nii.gz"
+        },
+        {
+            "image": "teeth_img/154.nii.gz",
+            "label": "teeth_mask/154.nii.gz"
+        },
+        {
+            "image": "teeth_img/58.nii.gz",
+            "label": "teeth_mask/58.nii.gz"
+        },
+        {
+            "image": "teeth_img/65.nii.gz",
+            "label": "teeth_mask/65.nii.gz"
+        },
+        {
+            "image": "teeth_img/48.nii.gz",
+            "label": "teeth_mask/48.nii.gz"
+        },
+        {
+            "image": "teeth_img/85.nii.gz",
+            "label": "teeth_mask/85.nii.gz"
+        },
+        {
+            "image": "teeth_img/251.nii.gz",
+            "label": "teeth_mask/251.nii.gz"
+        },
+        {
+            "image": "teeth_img/64.nii.gz",
+            "label": "teeth_mask/64.nii.gz"
+        },
+        {
+            "image": "teeth_img/276.nii.gz",
+            "label": "teeth_mask/276.nii.gz"
+        },
+        {
+            "image": "teeth_img/314.nii.gz",
+            "label": "teeth_mask/314.nii.gz"
+        },
+        {
+            "image": "teeth_img/193.nii.gz",
+            "label": "teeth_mask/193.nii.gz"
+        },
+        {
+            "image": "teeth_img/135.nii.gz",
+            "label": "teeth_mask/135.nii.gz"
+        },
+        {
+            "image": "teeth_img/263.nii.gz",
+            "label": "teeth_mask/263.nii.gz"
+        },
+        {
+            "image": "teeth_img/174.nii.gz",
+            "label": "teeth_mask/174.nii.gz"
+        },
+        {
+            "image": "teeth_img/151.nii.gz",
+            "label": "teeth_mask/151.nii.gz"
+        },
+        {
+            "image": "teeth_img/110.nii.gz",
+            "label": "teeth_mask/110.nii.gz"
+        },
+        {
+            "image": "teeth_img/71.nii.gz",
+            "label": "teeth_mask/71.nii.gz"
+        },
+        {
+            "image": "teeth_img/60.nii.gz",
+            "label": "teeth_mask/60.nii.gz"
+        },
+        {
+            "image": "teeth_img/128.nii.gz",
+            "label": "teeth_mask/128.nii.gz"
+        },
+        {
+            "image": "teeth_img/293.nii.gz",
+            "label": "teeth_mask/293.nii.gz"
+        },
+        {
+            "image": "teeth_img/41.nii.gz",
+            "label": "teeth_mask/41.nii.gz"
+        },
+        {
+            "image": "teeth_img/171.nii.gz",
+            "label": "teeth_mask/171.nii.gz"
+        },
+        {
+            "image": "teeth_img/76.nii.gz",
+            "label": "teeth_mask/76.nii.gz"
+        },
+        {
+            "image": "teeth_img/275.nii.gz",
+            "label": "teeth_mask/275.nii.gz"
+        },
+        {
+            "image": "teeth_img/178.nii.gz",
+            "label": "teeth_mask/178.nii.gz"
+        },
+        {
+            "image": "teeth_img/211.nii.gz",
+            "label": "teeth_mask/211.nii.gz"
+        },
+        {
+            "image": "teeth_img/28.nii.gz",
+            "label": "teeth_mask/28.nii.gz"
+        },
+        {
+            "image": "teeth_img/14.nii.gz",
+            "label": "teeth_mask/14.nii.gz"
+        },
+        {
+            "image": "teeth_img/143.nii.gz",
+            "label": "teeth_mask/143.nii.gz"
+        },
+        {
+            "image": "teeth_img/181.nii.gz",
+            "label": "teeth_mask/181.nii.gz"
+        },
+        {
+            "image": "teeth_img/324.nii.gz",
+            "label": "teeth_mask/324.nii.gz"
+        },
+        {
+            "image": "teeth_img/184.nii.gz",
+            "label": "teeth_mask/184.nii.gz"
+        },
+        {
+            "image": "teeth_img/256.nii.gz",
+            "label": "teeth_mask/256.nii.gz"
+        },
+        {
+            "image": "teeth_img/83.nii.gz",
+            "label": "teeth_mask/83.nii.gz"
+        },
+        {
+            "image": "teeth_img/46.nii.gz",
+            "label": "teeth_mask/46.nii.gz"
+        },
+        {
+            "image": "teeth_img/294.nii.gz",
+            "label": "teeth_mask/294.nii.gz"
+        },
+        {
+            "image": "teeth_img/25.nii.gz",
+            "label": "teeth_mask/25.nii.gz"
+        },
+        {
+            "image": "teeth_img/228.nii.gz",
+            "label": "teeth_mask/228.nii.gz"
+        },
+        {
+            "image": "teeth_img/281.nii.gz",
+            "label": "teeth_mask/281.nii.gz"
+        },
+        {
+            "image": "teeth_img/300.nii.gz",
+            "label": "teeth_mask/300.nii.gz"
+        },
+        {
+            "image": "teeth_img/240.nii.gz",
+            "label": "teeth_mask/240.nii.gz"
+        },
+        {
+            "image": "teeth_img/36.nii.gz",
+            "label": "teeth_mask/36.nii.gz"
+        },
+        {
+            "image": "teeth_img/227.nii.gz",
+            "label": "teeth_mask/227.nii.gz"
+        },
+        {
+            "image": "teeth_img/62.nii.gz",
+            "label": "teeth_mask/62.nii.gz"
+        },
+        {
+            "image": "teeth_img/153.nii.gz",
+            "label": "teeth_mask/153.nii.gz"
+        },
+        {
+            "image": "teeth_img/15.nii.gz",
+            "label": "teeth_mask/15.nii.gz"
+        },
+        {
+            "image": "teeth_img/198.nii.gz",
+            "label": "teeth_mask/198.nii.gz"
+        },
+        {
+            "image": "teeth_img/173.nii.gz",
+            "label": "teeth_mask/173.nii.gz"
+        },
+        {
+            "image": "teeth_img/330.nii.gz",
+            "label": "teeth_mask/330.nii.gz"
+        },
+        {
+            "image": "teeth_img/132.nii.gz",
+            "label": "teeth_mask/132.nii.gz"
+        },
+        {
+            "image": "teeth_img/105.nii.gz",
+            "label": "teeth_mask/105.nii.gz"
+        },
+        {
+            "image": "teeth_img/20.nii.gz",
+            "label": "teeth_mask/20.nii.gz"
+        },
+        {
+            "image": "teeth_img/118.nii.gz",
+            "label": "teeth_mask/118.nii.gz"
+        },
+        {
+            "image": "teeth_img/327.nii.gz",
+            "label": "teeth_mask/327.nii.gz"
+        },
+        {
+            "image": "teeth_img/32.nii.gz",
+            "label": "teeth_mask/32.nii.gz"
+        },
+        {
+            "image": "teeth_img/30.nii.gz",
+            "label": "teeth_mask/30.nii.gz"
+        },
+        {
+            "image": "teeth_img/225.nii.gz",
+            "label": "teeth_mask/225.nii.gz"
+        },
+        {
+            "image": "teeth_img/43.nii.gz",
+            "label": "teeth_mask/43.nii.gz"
+        },
+        {
+            "image": "teeth_img/303.nii.gz",
+            "label": "teeth_mask/303.nii.gz"
+        },
+        {
+            "image": "teeth_img/16.nii.gz",
+            "label": "teeth_mask/16.nii.gz"
+        },
+        {
+            "image": "teeth_img/262.nii.gz",
+            "label": "teeth_mask/262.nii.gz"
+        },
+        {
+            "image": "teeth_img/321.nii.gz",
+            "label": "teeth_mask/321.nii.gz"
+        },
+        {
+            "image": "teeth_img/21.nii.gz",
+            "label": "teeth_mask/21.nii.gz"
+        },
+        {
+            "image": "teeth_img/246.nii.gz",
+            "label": "teeth_mask/246.nii.gz"
+        },
+        {
+            "image": "teeth_img/34.nii.gz",
+            "label": "teeth_mask/34.nii.gz"
+        },
+        {
+            "image": "teeth_img/158.nii.gz",
+            "label": "teeth_mask/158.nii.gz"
+        },
+        {
+            "image": "teeth_img/7.nii.gz",
+            "label": "teeth_mask/7.nii.gz"
+        },
+        {
+            "image": "teeth_img/313.nii.gz",
+            "label": "teeth_mask/313.nii.gz"
+        },
+        {
+            "image": "teeth_img/261.nii.gz",
+            "label": "teeth_mask/261.nii.gz"
+        },
+        {
+            "image": "teeth_img/214.nii.gz",
+            "label": "teeth_mask/214.nii.gz"
+        },
+        {
+            "image": "teeth_img/6.nii.gz",
+            "label": "teeth_mask/6.nii.gz"
+        },
+        {
+            "image": "teeth_img/42.nii.gz",
+            "label": "teeth_mask/42.nii.gz"
+        },
+        {
+            "image": "teeth_img/89.nii.gz",
+            "label": "teeth_mask/89.nii.gz"
+        },
+        {
+            "image": "teeth_img/67.nii.gz",
+            "label": "teeth_mask/67.nii.gz"
+        },
+        {
+            "image": "teeth_img/52.nii.gz",
+            "label": "teeth_mask/52.nii.gz"
+        },
+        {
+            "image": "teeth_img/11.nii.gz",
+            "label": "teeth_mask/11.nii.gz"
+        },
+        {
+            "image": "teeth_img/194.nii.gz",
+            "label": "teeth_mask/194.nii.gz"
+        },
+        {
+            "image": "teeth_img/230.nii.gz",
+            "label": "teeth_mask/230.nii.gz"
+        },
+        {
+            "image": "teeth_img/119.nii.gz",
+            "label": "teeth_mask/119.nii.gz"
+        },
+        {
+            "image": "teeth_img/2.nii.gz",
+            "label": "teeth_mask/2.nii.gz"
+        },
+        {
+            "image": "teeth_img/233.nii.gz",
+            "label": "teeth_mask/233.nii.gz"
+        },
+        {
+            "image": "teeth_img/91.nii.gz",
+            "label": "teeth_mask/91.nii.gz"
+        },
+        {
+            "image": "teeth_img/238.nii.gz",
+            "label": "teeth_mask/238.nii.gz"
+        },
+        {
+            "image": "teeth_img/182.nii.gz",
+            "label": "teeth_mask/182.nii.gz"
+        },
+        {
+            "image": "teeth_img/190.nii.gz",
+            "label": "teeth_mask/190.nii.gz"
+        },
+        {
+            "image": "teeth_img/5.nii.gz",
+            "label": "teeth_mask/5.nii.gz"
+        },
+        {
+            "image": "teeth_img/169.nii.gz",
+            "label": "teeth_mask/169.nii.gz"
+        },
+        {
+            "image": "teeth_img/10.nii.gz",
+            "label": "teeth_mask/10.nii.gz"
+        },
+        {
+            "image": "teeth_img/100.nii.gz",
+            "label": "teeth_mask/100.nii.gz"
+        },
+        {
+            "image": "teeth_img/273.nii.gz",
+            "label": "teeth_mask/273.nii.gz"
+        },
+        {
+            "image": "teeth_img/165.nii.gz",
+            "label": "teeth_mask/165.nii.gz"
+        },
+        {
+            "image": "teeth_img/290.nii.gz",
+            "label": "teeth_mask/290.nii.gz"
+        },
+        {
+            "image": "teeth_img/244.nii.gz",
+            "label": "teeth_mask/244.nii.gz"
+        },
+        {
+            "image": "teeth_img/147.nii.gz",
+            "label": "teeth_mask/147.nii.gz"
+        },
+        {
+            "image": "teeth_img/291.nii.gz",
+            "label": "teeth_mask/291.nii.gz"
+        },
+        {
+            "image": "teeth_img/38.nii.gz",
+            "label": "teeth_mask/38.nii.gz"
+        },
+        {
+            "image": "teeth_img/22.nii.gz",
+            "label": "teeth_mask/22.nii.gz"
+        },
+        {
+            "image": "teeth_img/155.nii.gz",
+            "label": "teeth_mask/155.nii.gz"
+        },
+        {
+            "image": "teeth_img/66.nii.gz",
+            "label": "teeth_mask/66.nii.gz"
+        },
+        {
+            "image": "teeth_img/160.nii.gz",
+            "label": "teeth_mask/160.nii.gz"
+        },
+        {
+            "image": "teeth_img/310.nii.gz",
+            "label": "teeth_mask/310.nii.gz"
+        },
+        {
+            "image": "teeth_img/218.nii.gz",
+            "label": "teeth_mask/218.nii.gz"
+        },
+        {
+            "image": "teeth_img/24.nii.gz",
+            "label": "teeth_mask/24.nii.gz"
+        }
+    ],
+    "validation": [
+        {
+            "image": "teeth_img/50.nii.gz",
+            "label": "teeth_mask/50.nii.gz"
+        },
+        {
+            "image": "teeth_img/286.nii.gz",
+            "label": "teeth_mask/286.nii.gz"
+        },
+        {
+            "image": "teeth_img/255.nii.gz",
+            "label": "teeth_mask/255.nii.gz"
+        },
+        {
+            "image": "teeth_img/120.nii.gz",
+            "label": "teeth_mask/120.nii.gz"
+        },
+        {
+            "image": "teeth_img/111.nii.gz",
+            "label": "teeth_mask/111.nii.gz"
+        },
+        {
+            "image": "teeth_img/298.nii.gz",
+            "label": "teeth_mask/298.nii.gz"
+        },
+        {
+            "image": "teeth_img/180.nii.gz",
+            "label": "teeth_mask/180.nii.gz"
+        },
+        {
+            "image": "teeth_img/289.nii.gz",
+            "label": "teeth_mask/289.nii.gz"
+        },
+        {
+            "image": "teeth_img/55.nii.gz",
+            "label": "teeth_mask/55.nii.gz"
+        },
+        {
+            "image": "teeth_img/316.nii.gz",
+            "label": "teeth_mask/316.nii.gz"
+        },
+        {
+            "image": "teeth_img/70.nii.gz",
+            "label": "teeth_mask/70.nii.gz"
+        },
+        {
+            "image": "teeth_img/101.nii.gz",
+            "label": "teeth_mask/101.nii.gz"
+        },
+        {
+            "image": "teeth_img/232.nii.gz",
+            "label": "teeth_mask/232.nii.gz"
+        },
+        {
+            "image": "teeth_img/192.nii.gz",
+            "label": "teeth_mask/192.nii.gz"
+        },
+        {
+            "image": "teeth_img/248.nii.gz",
+            "label": "teeth_mask/248.nii.gz"
+        },
+        {
+            "image": "teeth_img/94.nii.gz",
+            "label": "teeth_mask/94.nii.gz"
+        },
+        {
+            "image": "teeth_img/139.nii.gz",
+            "label": "teeth_mask/139.nii.gz"
+        },
+        {
+            "image": "teeth_img/311.nii.gz",
+            "label": "teeth_mask/311.nii.gz"
+        },
+        {
+            "image": "teeth_img/56.nii.gz",
+            "label": "teeth_mask/56.nii.gz"
+        },
+        {
+            "image": "teeth_img/319.nii.gz",
+            "label": "teeth_mask/319.nii.gz"
+        },
+        {
+            "image": "teeth_img/77.nii.gz",
+            "label": "teeth_mask/77.nii.gz"
+        }
+    ],
+    "testing": [
+        {
+            "image": "teeth_img/260.nii.gz",
+            "label": "teeth_mask/260.nii.gz"
+        },
+        {
+            "image": "teeth_img/249.nii.gz",
+            "label": "teeth_mask/249.nii.gz"
+        },
+        {
+            "image": "teeth_img/177.nii.gz",
+            "label": "teeth_mask/177.nii.gz"
+        },
+        {
+            "image": "teeth_img/235.nii.gz",
+            "label": "teeth_mask/235.nii.gz"
+        },
+        {
+            "image": "teeth_img/236.nii.gz",
+            "label": "teeth_mask/236.nii.gz"
+        },
+        {
+            "image": "teeth_img/241.nii.gz",
+            "label": "teeth_mask/241.nii.gz"
+        },
+        {
+            "image": "teeth_img/245.nii.gz",
+            "label": "teeth_mask/245.nii.gz"
+        },
+        {
+            "image": "teeth_img/269.nii.gz",
+            "label": "teeth_mask/269.nii.gz"
+        },
+        {
+            "image": "teeth_img/44.nii.gz",
+            "label": "teeth_mask/44.nii.gz"
+        },
+        {
+            "image": "teeth_img/183.nii.gz",
+            "label": "teeth_mask/183.nii.gz"
+        },
+        {
+            "image": "teeth_img/9.nii.gz",
+            "label": "teeth_mask/9.nii.gz"
+        },
+        {
+            "image": "teeth_img/4.nii.gz",
+            "label": "teeth_mask/4.nii.gz"
+        },
+        {
+            "image": "teeth_img/272.nii.gz",
+            "label": "teeth_mask/272.nii.gz"
+        },
+        {
+            "image": "teeth_img/0.nii.gz",
+            "label": "teeth_mask/0.nii.gz"
+        },
+        {
+            "image": "teeth_img/57.nii.gz",
+            "label": "teeth_mask/57.nii.gz"
+        },
+        {
+            "image": "teeth_img/116.nii.gz",
+            "label": "teeth_mask/116.nii.gz"
+        },
+        {
+            "image": "teeth_img/199.nii.gz",
+            "label": "teeth_mask/199.nii.gz"
+        },
+        {
+            "image": "teeth_img/331.nii.gz",
+            "label": "teeth_mask/331.nii.gz"
+        },
+        {
+            "image": "teeth_img/49.nii.gz",
+            "label": "teeth_mask/49.nii.gz"
+        },
+        {
+            "image": "teeth_img/219.nii.gz",
+            "label": "teeth_mask/219.nii.gz"
+        },
+        {
+            "image": "teeth_img/37.nii.gz",
+            "label": "teeth_mask/37.nii.gz"
+        },
+        {
+            "image": "teeth_img/209.nii.gz",
+            "label": "teeth_mask/209.nii.gz"
+        },
+        {
+            "image": "teeth_img/74.nii.gz",
+            "label": "teeth_mask/74.nii.gz"
+        },
+        {
+            "image": "teeth_img/31.nii.gz",
+            "label": "teeth_mask/31.nii.gz"
+        },
+        {
+            "image": "teeth_img/201.nii.gz",
+            "label": "teeth_mask/201.nii.gz"
+        },
+        {
+            "image": "teeth_img/96.nii.gz",
+            "label": "teeth_mask/96.nii.gz"
+        },
+        {
+            "image": "teeth_img/144.nii.gz",
+            "label": "teeth_mask/144.nii.gz"
+        },
+        {
+            "image": "teeth_img/224.nii.gz",
+            "label": "teeth_mask/224.nii.gz"
+        },
+        {
+            "image": "teeth_img/170.nii.gz",
+            "label": "teeth_mask/170.nii.gz"
+        },
+        {
+            "image": "teeth_img/1.nii.gz",
+            "label": "teeth_mask/1.nii.gz"
+        },
+        {
+            "image": "teeth_img/299.nii.gz",
+            "label": "teeth_mask/299.nii.gz"
+        },
+        {
+            "image": "teeth_img/150.nii.gz",
+            "label": "teeth_mask/150.nii.gz"
+        },
+        {
+            "image": "teeth_img/302.nii.gz",
+            "label": "teeth_mask/302.nii.gz"
+        },
+        {
+            "image": "teeth_img/148.nii.gz",
+            "label": "teeth_mask/148.nii.gz"
+        },
+        {
+            "image": "teeth_img/59.nii.gz",
+            "label": "teeth_mask/59.nii.gz"
+        },
+        {
+            "image": "teeth_img/215.nii.gz",
+            "label": "teeth_mask/215.nii.gz"
+        },
+        {
+            "image": "teeth_img/172.nii.gz",
+            "label": "teeth_mask/172.nii.gz"
+        },
+        {
+            "image": "teeth_img/222.nii.gz",
+            "label": "teeth_mask/222.nii.gz"
+        },
+        {
+            "image": "teeth_img/206.nii.gz",
+            "label": "teeth_mask/206.nii.gz"
+        },
+        {
+            "image": "teeth_img/202.nii.gz",
+            "label": "teeth_mask/202.nii.gz"
+        },
+        {
+            "image": "teeth_img/68.nii.gz",
+            "label": "teeth_mask/68.nii.gz"
+        },
+        {
+            "image": "teeth_img/51.nii.gz",
+            "label": "teeth_mask/51.nii.gz"
+        },
+        {
+            "image": "teeth_img/72.nii.gz",
+            "label": "teeth_mask/72.nii.gz"
+        }
+    ]
+}
