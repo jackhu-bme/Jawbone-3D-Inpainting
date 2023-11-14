@@ -1,0 +1,91 @@
+datamodule:
+    train:
+        batch_size: 4
+        num_workers: 4
+    val:
+        batch_size: 4
+        num_workers: 4
+    test:
+        batch_size: 4
+        num_workers: 4
+    predict:
+        batch_size: 4
+        num_workers: 4
+    dataset:
+        data_path: ./data_repo/teeth
+        paired_json_list: name_list.json
+        mode_name:
+            train: training
+            val: validation
+            test: testing
+            predict: prediction
+        mask:
+            type: mix
+            paired_ratio: 0.5
+            segmentation_mask_json: segmentation_mask_list.json
+
+        transforms:
+            train:
+                name: strong # strong, weak, none
+                args:
+                    ScaleIntensityRanged:
+                        a_min: -400.0
+                        a_max: 1647.0
+                        b_min: 0.0
+                        b_max: 1.0
+                    DivisiblePadd:
+                        k: 32  # same as the patch size
+                    RandFlipd:
+                        prob: 0.5
+                        spatial_axis: 1  #todo: check the flip axis, whether is left-right flip
+                    RandRotated:
+                        range_x: 10 # todo: check the axis, check whether the range number is degree number
+                        range_y: 30
+                        range_z: 10
+                        prob: 0.5
+                    RandZoomd:
+                        prob: 0.5
+                        min_zoom: 0.9
+                        max_zoom: 1.1
+                    RandScaleIntensityd:
+                        prob: 0.5
+                        factors: 0.1
+                    RandShiftIntensityd:
+                        prob: 0.5
+                        offsets: 0.1
+            val:
+                name: none
+                ScaleIntensityRanged:
+                    a_min: -400.0
+                    a_max: 1647.0
+                    b_min: 0.0
+                    b_max: 1.0
+                DivisiblePadd:
+                    k: 32  # same as the patch size
+            test:
+                name: none
+                ScaleIntensityRanged:
+                    a_min: -400.0
+                    a_max: 1647.0
+                    b_min: 0.0
+                    b_max: 1.0
+                DivisiblePadd:
+                    k: 32  # same as the patch size
+            predict:
+                name: none
+                ScaleIntensityRanged:
+                    a_min: -400.0
+                    a_max: 1647.0
+                    b_min: 0.0
+                    b_max: 1.0
+                DivisiblePadd:
+                    k: 32  # same as the patch size
+
+
+
+
+
+
+
+
+

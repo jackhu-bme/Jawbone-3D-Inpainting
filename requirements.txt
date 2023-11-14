@@ -2,7 +2,7 @@ torch
 torchvision
 torchaudio
 omegaconf
-timm=0.6.13
+timm==0.6.13
 scikit-learn
 monai==1.0.0
 matplotlib

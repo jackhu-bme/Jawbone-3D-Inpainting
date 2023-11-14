@@ -129,3 +129,6 @@ dmypy.json
 
 MAE3d_pretrain/outputs/*
 
+data_repo/
+!data_repo/code
+

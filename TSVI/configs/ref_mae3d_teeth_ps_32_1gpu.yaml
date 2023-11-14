@@ -5,7 +5,7 @@ dec_arch: MAEViTDecoder
 
 # wandb
 proj_name: mae3d
-run_name: ${proj_name}_${arch}_${dataset}
+run_name: ${proj_name}_${arch}_teeth
 wandb_id:
 
 # dataset
@@ -16,6 +16,7 @@ data_path: ./data/
 # output
 output_dir: ./outputs/${run_name}
 ckpt_dir: ${output_dir}/ckpts
+save_dir: ${output_dir}/test_results
 
 # data preprocessing
 space_x: 1.0
@@ -55,6 +56,7 @@ encoder_num_heads: 12
 decoder_embed_dim: 384
 decoder_depth: 8
 decoder_num_heads: 12
+mask_decoder: true
 
 # optimizer
 type: adamw
