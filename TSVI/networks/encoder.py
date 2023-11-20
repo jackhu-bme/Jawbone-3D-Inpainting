@@ -113,6 +113,9 @@ class FourierEmbedder(nn.Module):
         batch_shape = batch_inputs.shape
         return single_embedding.repeat([batch_shape[0], 1, 1, 1, 1]) # [B, H, W, D, out_dim=3 * num_fns]
 
+    def forward(self, batch_inputs):
+        return self.embed_batch_data(batch_inputs)
+
 
     def embed_single_data(self, inputs):
         """
@@ -174,7 +177,6 @@ class SimpleConcatBottleNeck(nn.Module):
         super().__init__()
         self.config = config
         self.feature_processor = FeatureProcessor(config["FeatureProcessor"])
-
 
     def forward(self, mae_feats, down_sample_feats, coord_embedding):
         aggregated_feats, coord_embedding = self.feature_processor(mae_feats, down_sample_feats, coord_embedding)

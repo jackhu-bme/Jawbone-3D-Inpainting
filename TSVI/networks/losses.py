@@ -1,8 +1,15 @@
 import torch
 import torch.nn.functional as F
 
-
 def interpolate_mask(mask, shape, allow_scale_mask=False, mask_scale_mode='nearest'):
+    """
+
+    :param mask:
+    :param shape:
+    :param allow_scale_mask:
+    :param mask_scale_mode:
+    :return:
+    """
     assert mask is not None
     assert allow_scale_mask or shape == mask.shape[-2:]
     if shape != mask.shape[-2:] and allow_scale_mask:
@@ -12,23 +19,34 @@ def interpolate_mask(mask, shape, allow_scale_mask=False, mask_scale_mode='neare
             mask = F.interpolate(mask, size=shape, mode=mask_scale_mode)
     return mask
 
-# todo: check the meaning of these args and choose what this repo needs
-def generator_loss(discr_fake_pred: torch.Tensor, mask=None, args=None):
-    # the args comes from config part specified for this loss
-    # todo: add these args in the config
-    fake_loss = F.softplus(-discr_fake_pred)
-    # == if masked region should be treated differently
-    if (args['mask_as_fake_target'] and args['extra_mask_weight_for_gen'] > 0) or not args['use_unmasked_for_gen']:
-        mask = interpolate_mask(mask, discr_fake_pred.shape[-2:], args['allow_scale_mask'], args['mask_scale_mode'])
-        if not args['use_unmasked_for_gen']:
-            fake_loss = fake_loss * mask
-        else:
-            pixel_weights = 1 + mask * args['extra_mask_weight_for_gen']
-            fake_loss = fake_loss * pixel_weights
 
-    return fake_loss.mean() * args['weight']
+def generator_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=None, configs=None):
+    """
+
+    :param discr_fake_pred_list:
+    :param mask_list:
+    :param configs:
+    :return:
+    """
+    fake_loss = 0.
+    if configs["type"] == "softplus":
+        dis_f = F.softplus
+    else:
+        raise NotImplementedError
+    for discr_fake_pred, mask in zip(discr_fake_pred_list, mask_list):
+        fake_loss_single = dis_f(-discr_fake_pred).mean() * configs['weight']
+        if (configs['mask_as_fake_target'] and configs['extra_mask_weight_for_gen'] > 0) or not configs['use_unmasked_for_gen']:
+            mask = interpolate_mask(mask, discr_fake_pred.shape[-2:], configs['allow_scale_mask'], configs['mask_scale_mode'])
+            if not configs['use_unmasked_for_gen']:
+                fake_loss_single = fake_loss_single * mask
+            else:
+                pixel_weights = 1 + mask * configs['extra_mask_weight_for_gen']
+                fake_loss_single = fake_loss_single * pixel_weights
+        fake_loss += fake_loss_single
+    return fake_loss
 
 
+# todo: finish this function, change into list version and add mask, use interpolation
 def feature_matching_loss(fake_features, target_features, mask=None):
     if mask is None:
         res = torch.stack([F.mse_loss(fake_feat, target_feat)
@@ -67,20 +85,24 @@ def discriminator_real_loss(real_batch, discr_real_pred, gp_coef, do_GP=True):
     return real_loss, grad_penalty
 
 # todo: check the meaning of these args and choose what this repo needs
-def discriminator_fake_loss(discr_fake_pred: torch.Tensor, mask=None, args=None):
+def discriminator_fake_loss(discr_fake_pred_list: list[torch.Tensor], configs=None):
     # the args comes from config part specified for this loss
     # todo: add these args in the config
+    fake_loss = 0.
+    dis_f = F.softplus if configs["type"] == "softplus" else None
+    for discr_fake_pred in discr_fake_pred_list:
+        fake_loss += F.softplus(discr_fake_pred).mean() * configs['weight'] if dis_f is not None else None # todo: check this function
+    return fake_loss
 
-    fake_loss = F.softplus(discr_fake_pred) # todo: check this function
+# back up code for discriminator_fake_loss
+#     if not args['use_unmasked_for_discr'] or args['mask_as_fake_target']:
+#         # == if masked region should be treated differently
+#         mask = interpolate_mask(mask, discr_fake_pred.shape[-2:], args['allow_scale_mask'], args['mask_scale_mode'])
+#         # use_unmasked_for_discr=False only makes sense for fakes;
+#         # for reals there is no difference between two regions
+#         fake_loss = fake_loss * mask
+#         if args['mask_as_fake_target']:
+#             fake_loss = fake_loss + (1 - mask) * F.softplus(-discr_fake_pred)
 
-    if not args['use_unmasked_for_discr'] or args['mask_as_fake_target']:
-        # == if masked region should be treated differently
-        mask = interpolate_mask(mask, discr_fake_pred.shape[-2:], args['allow_scale_mask'], args['mask_scale_mode'])
-        # use_unmasked_for_discr=False only makes sense for fakes;
-        # for reals there is no difference between two regions
-        fake_loss = fake_loss * mask
-        if args['mask_as_fake_target']:
-            fake_loss = fake_loss + (1 - mask) * F.softplus(-discr_fake_pred)
 
-    sum_discr_loss = fake_loss
-    return sum_discr_loss.mean()
+

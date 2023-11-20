@@ -13,64 +13,84 @@ def add_prefix_to_keys(dct, prefix):
 class Inpaint3DModel(pl.LightningModule):
     def __init__(self, model_dict, config, ckpt_path):
         super().__init__()
+
         self.mae = model_dict["mae"]
         self.G = model_dict["generator"]
         self.D = model_dict["discriminator"]
         self.config = config
         self.ckpt_path = ckpt_path
-        self.gen_img_for_train = None  # just used as buffer for storing gen image for training
+        self.sampled_gen_img_for_train = None  # just used as buffer for storing gen image for training
+        self.sampler_dict = None # just used as buffer for storing sampler dict for training
 
         # adv loss
-        self.adv_args = self.config['adversarial']
+        self.loss_config = self.config['Loss']
+        self.adv_loss_config = self.loss_config['adv']
 
-        # loss
-        if self.config.get("resnet_pl", {"weight": 0})['weight'] > 0:
-            self.loss_resnet_pl = ResNetPL(**self.config['resnet_pl']).to(self.device)
+        # pcp loss
+        if self.loss_config.get("pcp", {"weight": 0})['weight'] > 0:
+            self.loss_pcp = ResNetPL(**self.config['pcp']).to(self.device)
         else:
-            self.loss_resnet_pl = None
+            self.loss_pcp = None
 
+        self.keys_to_combine_in_tsvi = ['image', 'mask', 'mae_feats', 'image_shape']    # todo: check if more keys need to be combined
 
-    def get_sub_volume(self, volume, sample_region_index_dict):
-        # to be implemented, supporting different sample methods, better to move this function to the utils.py
-        pass
+    @staticmethod
+    def combine_batch_list_on_keys(batch_list, keys):
+        """
+        combine the batch list to get a new batch, the data on the chosen keys are cat on the batch size dim
+        :param batch_list: batch data in a list
+        :param keys: chosen keys
+        :return: the new batch, seem as a single batch, but the chosen data by keys are cat on the batch size dim
+        """
+        new_batch = dict()
+        for key in keys:
+            new_batch[key] = torch.cat([batch[key] for batch in batch_list], dim=0)
+        return new_batch
 
     def run_G(self, items):
-        # todo: consider the sample progress, and the image and mask should also be sampled
-        out, sampler_region_index_dict = self.G.forward(items)
-        # todo: correct this with get_sub_volume function
-        combined_out = items['image'] * (1 - items['mask']) + out * items['mask']
-        return combined_out, out
+        # todo: check the sample progress
+        out, sampler_dict = self.G.forward(items)
+        sampled_image = self.G.sampler.sample_by_dict(items['image'], sampler_dict)
+        sampled_mask = self.G.sampler.sample_by_dict(items['mask'], sampler_dict)
+        combined_out = sampled_image * (1 - sampled_mask) + out * sampled_mask
+        return combined_out, out, sampled_image, sampled_mask, sampler_dict
 
     def train_G(self, items):
         # the batch contained mae feature maps in items["mae_feats"]
         loss_dict = dict()
         loss_G_all = torch.tensor(0.0, device=items['image'].device)
         items = self.combine_batch_list_on_keys(items, self.keys_to_combine_in_tsvi)
-        _, gen_img = self.run_G(items)
-        self.gen_img_for_train = gen_img    # this way of storing gen image is ugly, todo: find a better way
-        gen_logits, gen_feats = self.D.forward(gen_img)
-        adv_gen_loss = generator_loss(discr_fake_pred=gen_logits, mask=items['mask'], args=self.adv_args)
+        _, sampled_gen_img, sampled_image_list, sampled_mask_list, sampler_dict = self.run_G(items)
+        # sampled image/mask has shape: (B * slice_dim, C, h_0, w_0) * 3; h0, w0 is the original slice/patch size of the image except for the "slice_dim"
+        self.sampled_gen_img_for_train = sampled_gen_img    # this way of storing gen image is ugly, todo: find a better way
+        self.sampler_dict = sampler_dict
+        gen_logits_list, gen_feats_list = self.D(sampled_gen_img, input_type=sampler_dict["type"])
+        # for gen_logits_list, is a 3-element list, contain [axial_logits, coronal_logits, sagittal_logits]
+        # for each logits, is a tensor with shape (B * slice_dim, C, h_6, w_6)
+        # for gen_feats list, is a 3-element list of list, contain [axial_feats_list, coronal_feats_list, sagittal_feats_list]
+        #  for each list, is a list for tensors, shapes: (B * slice_dim, C, h_i, w_i) for i in range (1, 6)
+        adv_gen_loss = generator_loss(discr_fake_pred_list=gen_logits_list, mask_list=sampled_mask_list, configs=self.adv_loss_config) # todo: implement this without considering mask
         loss_G_all += adv_gen_loss
         loss_dict['g_fake'] = adv_gen_loss
 
         # perceptual loss
-        if self.loss_resnet_pl is not None:
-            pcp_loss = self.loss_resnet_pl(gen_img, items['image'])
+        if self.loss_pcp is not None:
+            pcp_loss = self.loss_pcp(sampled_gen_img, items['image'])
             loss_G_all += pcp_loss
             loss_dict['pcp'] = pcp_loss
 
         # feature matching
         if self.config['feature_matching']['weight'] > 0:
-            _, real_feats = self.D(items['image'])
-            fm_loss = feature_matching_loss(gen_feats, real_feats, mask=None) * self.config['feature_matching'][
-                'weight']
+            _, real_feats_list = self.D(sampled_image, input_type=sampler_dict["type"])
+            fm_loss = feature_matching_loss(gen_feats_list, real_feats_list) * self.config['feature_matching'][
+                'weight']   # todo: remove the use of mask in feature matching loss implementation
             loss_G_all += fm_loss
             loss_dict['fm'] = fm_loss
 
         # L1 loss
         if self.config['l1']['use_l1']:
-            per_pixel_l1 = F.l1_loss(gen_img, items['image'], reduction='none')
-            l1_mask = items['mask'] * self.config['l1']['weight_missing'] + (1 - items['mask']) * self.config['l1'][
+            per_pixel_l1 = F.l1_loss(sampled_gen_img, sampled_image, reduction='none')
+            l1_mask = sampled_mask * self.config['l1']['weight_missing'] + (1 - sampled_mask) * self.config['l1'][
                 'weight_known']
             l1_loss = (per_pixel_l1 * l1_mask).mean()
             loss_G_all += l1_loss
@@ -146,6 +166,29 @@ class Inpaint3DModel(pl.LightningModule):
     def _sample(self, batch):
         pass
 
+
+    def configure_optimizers(self):
+        opt_args = self.args['optimizer']
+        g_optimizer = torch.optim.Adam(self.acr.parameters(), lr=opt_args['g_opt']['lr'],
+                                       betas=(opt_args['g_opt']['beta1'], opt_args['g_opt']['beta2']), eps=1e-8)
+        d_optimizer = torch.optim.Adam(self.D.parameters(), lr=opt_args['d_opt']['lr'],
+                                       betas=(opt_args['d_opt']['beta1'], opt_args['d_opt']['beta2']), eps=1e-8)
+        # load pre-trained opt params
+        if self.g_opt_state is not None:
+            g_optimizer.load_state_dict(self.g_opt_state)
+
+        if self.d_opt_state is not None:
+            d_optimizer.load_state_dict(self.d_opt_state)
+
+        g_sche = get_lr_milestone_decay_with_warmup(g_optimizer, num_warmup_steps=opt_args['warmup_steps'],
+                                                    milestone_steps=opt_args['decay_steps'],
+                                                    gamma=opt_args['decay_rate'])
+        g_sche = {'scheduler': g_sche, 'interval': 'step'}  # called after each training step
+        d_sche = get_lr_milestone_decay_with_warmup(d_optimizer, num_warmup_steps=opt_args['warmup_steps'],
+                                                    milestone_steps=opt_args['decay_steps'],
+                                                    gamma=opt_args['decay_rate'])
+        d_sche = {'scheduler': d_sche, 'interval': 'step'}  # called after each training step
+        return [g_optimizer, d_optimizer], [g_sche, d_sche]
 
 
 

@@ -1,8 +1,15 @@
 from .generator import TSVIGenerator
+from .discriminator import NLayer3DDiscriminator
 
 
 # todo: implement this function after debugging mae 3d
 
+
+# create pretrained mae
+
+def create_pretrained_mae(config):
+    # create the model and load previous checkpoint
+    pass
 
 
 # create generator
@@ -16,13 +23,16 @@ def create_generator(config):
 
 # discriminator
 def create_discriminator(config):
-    pass
+    if config["type"] == "NLayerDisWith3DSupport":
+        return NLayer3DDiscriminator(config)
+    else:
+        return NotImplementedError
 
 
 def create_networks(config):
     # the all_config["model"] part is passed here as config
     # create a network compositions, each network is a nn.Module, returned as a dict
-    mae = create_pretrained_mae(config["PretrainedMAE3D"])
+    pretrained_mae = create_pretrained_mae(config["PretrainedMAE3D"])
     generator = create_generator(config["Generator"])
     discriminator = create_discriminator(config["Discriminator"])
-    pass
+    return dict(mae=pretrained_mae, generator=generator, discriminator=discriminator)

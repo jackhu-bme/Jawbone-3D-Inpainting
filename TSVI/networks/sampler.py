@@ -88,12 +88,16 @@ class Patch3DSampler(nn.Module):
 
         return sampled_patch, [start_h, start_w, start_d]
 
+    def patch_sampling_return_list(self, input_tensor, patch_size, random=True, start_h=None, start_w=None, start_d=None):
+        sampled_patch, start_index_list = self.patch_sampling(input_tensor, patch_size, random, start_h, start_w, start_d)
+        return [sampled_patch] * 3, start_index_list
+
     def sample(self, feats):
         H, W, D = feats.shape[2:]
         patch_tensor, start_index_list = self.patch_sampling(feats, self.patch_size, random=True)
         # generate the sampler dict
         sampler_dict = {"type": "Patch3DSampler", "start_index": start_index_list, "image_shape": [H, W, D], "patch_size": self.patch_size}
-        return sampler_dict, patch_tensor
+        return sampler_dict, patch_tensor   # no duplicate when returning for mlp forward
 
     def sample_by_dict(self, images, sampler_dict):
         B, C, H, W, D = images.shape
@@ -103,8 +107,9 @@ class Patch3DSampler(nn.Module):
             warnings.warn(f"The patch size: {sampler_dict['patch_size']} of the sampler is different from the input patch size: {self.patch_size}, the input patch size will be used.")
             # warnings.warn("The patch size of the sampler is different from the input patch size, the input patch size will be used.")
         start_h, start_w, start_d = sampler_dict["start_index"]
-        patch_tensor, _ = self.patch_sampling(images, sampler_dict['patch_size'], random=False, start_h=start_h, start_w=start_w, start_d=start_d)
-        return sampler_dict, patch_tensor
+        patch_tensor_list, _ = self.patch_sampling_return_list(images, sampler_dict['patch_size'], random=False, start_h=start_h, start_w=start_w, start_d=start_d)
+        # duplicate the patch tensor for 3 times, to be consistent with the SliceSampler, for better code in InpaintModel3D
+        return sampler_dict, patch_tensor_list
 
 
 def create_single_sampler(sub_config):
@@ -121,6 +126,7 @@ class CombinedRandomSampler(nn.Module):
         super().__init__()
         self.config = config
         self.sampler_list = self.create_multi_sampler(config)
+        self.sampler_type_ind_dict = self.create_sampler_type_ind_dict(config)
         self.sampler_prob_list = config["Prob_list"]
 
     @staticmethod
@@ -130,14 +136,23 @@ class CombinedRandomSampler(nn.Module):
             sampler_list.append(create_single_sampler(sub_config))
         return sampler_list
 
+    @staticmethod
+    def create_sampler_type_ind_dict(config):
+        sampler_type_ind_dict = {}
+        for i, sub_config in enumerate(config["Sampler_list"]):
+            sampler_type_ind_dict[sub_config["type"]] = i
+        return sampler_type_ind_dict
+
 
     def sample(self, aggregated_feats):
         # use numpy to randomly choose a sampler based on corresponding probability
         sampler_index = np.random.choice(len(self.sampler_list), p=self.sampler_prob_list)
         return self.sampler_list[sampler_index].sample(aggregated_feats)
 
-
-
+    def sample_by_dict(self, sampler_dict, images):
+        # search the sampler index by the type from the sampler dict
+        sampler_index = self.sampler_type_ind_dict[sampler_dict["type"]]
+        return self.sampler_list[sampler_index].sample_by_dict(images, sampler_dict)
 
 
 
