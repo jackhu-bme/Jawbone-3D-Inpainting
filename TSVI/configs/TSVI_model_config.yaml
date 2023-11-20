@@ -1,0 +1,22 @@
+
+
+
+
+
+
+MAE_pretrain:
+  arch: vit_base
+  enc_arch: MAEViTEncoder
+  dec_arch: MAEViTDecoder
+  patchembed: 'PatchEmbed3D'
+  pos_embed_type: 'sincos'
+  mask_ratio: 0.75
+  patch_size: 32
+  in_chans: 1
+  encoder_embed_dim: 768
+  encoder_depth: 12
+  encoder_num_heads: 12
+  decoder_embed_dim: 384
+  decoder_depth: 8
+  decoder_num_heads: 12
+  mask_decoder: true

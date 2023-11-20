@@ -1,0 +1,196 @@
+datamodule:
+    train:
+        batch_size: 4
+        num_workers: 4
+    val:
+        batch_size: 4
+        num_workers: 4
+    test:
+        batch_size: 4
+        num_workers: 4
+    predict:
+        batch_size: 4
+        num_workers: 4
+    dataset:
+        data_path: ./data_repo/teeth
+        paired_json_list: name_list.json
+        mode_name:
+            train: training
+            val: validation
+            test: testing
+            predict: prediction
+        mask:
+            type: mix
+            paired_ratio: 0.5
+            segmentation_mask_json: segmentation_mask_list.json
+        transforms:
+            train:
+                name: strong # strong, weak, none
+                args:
+                    ScaleIntensityRanged:
+                        a_min: -400.0
+                        a_max: 1647.0
+                        b_min: 0.0
+                        b_max: 1.0
+                    DivisiblePadd:
+                        k: 32  # same as the patch size
+                    RandFlipd:
+                        prob: 0.5
+                        spatial_axis: 1  #todo: check the flip axis, whether is left-right flip
+                    RandRotated:
+                        range_x: 10 # todo: check the axis, check whether the range number is degree number
+                        range_y: 30
+                        range_z: 10
+                        prob: 0.5
+                    RandZoomd:
+                        prob: 0.5
+                        min_zoom: 0.9
+                        max_zoom: 1.1
+                    RandScaleIntensityd:
+                        prob: 0.5
+                        factors: 0.1
+                    RandShiftIntensityd:
+                        prob: 0.5
+                        offsets: 0.1
+            val:
+                name: none
+                ScaleIntensityRanged:
+                    a_min: -400.0
+                    a_max: 1647.0
+                    b_min: 0.0
+                    b_max: 1.0
+                DivisiblePadd:
+                    k: 32  # same as the patch size
+            test:
+                name: none
+                ScaleIntensityRanged:
+                    a_min: -400.0
+                    a_max: 1647.0
+                    b_min: 0.0
+                    b_max: 1.0
+                DivisiblePadd:
+                    k: 32  # same as the patch size
+            predict:
+                name: none
+                ScaleIntensityRanged:
+                    a_min: -400.0
+                    a_max: 1647.0
+                    b_min: 0.0
+                    b_max: 1.0
+                DivisiblePadd:
+                    k: 32  # same as the patch size
+
+
+
+model:
+  Ema_update:
+    use_ema: false # not used and supported in this version
+    ema_decay: 0.999 # not used and supported in this version
+  Generator:
+    Encoder:
+      DownSampling:
+        type: ResConv3D # "Conv3D" is also supported
+        factor: 32  # down_sample by 2 per layer
+        kernel_size: 3
+        norm_type: SpectralNorm # todo: support BatchNorm
+        activation_type: ReLU
+        in_channel: 1
+        out_channel: 384  # 384/32 * 2 = 24 for the first conv layer output
+      Bottleneck:
+        type: weighted_add # add the pretrained mae feature with learnable weight
+        ffc_attn_layers: 0  # 0 for the first version, next version will add ffc attn layers
+      Sampler:
+        Sampler_list: # todo: tune the prob of each sampler
+          - type: SliceSampler
+            prob: 0.5
+            n_layers_each_view: [3, 3, 3]
+          - type: Patch3DSampler
+            prob: 0.5
+            patch_size: [16, 16, 16]
+            patch_num_per_dim: [6, 6, 6]
+        CoordEmbedding:
+          type: FourierEmbedding
+          max_freq_log2: 11
+          num_freqs: 12
+        FeatureProcessor:
+          FeatureAggregation: AllConcat # also support LastOnly, todo: support all concat with level embedding/ with level start/end token
+          PointAggregation: Interpolation # todo: support other aggregation methods, like concat the feature and distance
+    MLP:
+      type: SimpleMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
+      in_channel: 819 # 24 + 48 + 96 + 192 + 384 + 12 * 6 + 3
+      activation_type: ReLU
+      norm_type: "BN"
+      middle_channel: 256 # coordfill 2d use only 64, todo: tune if 3d network needs more
+      num_layers_per_stage: 5
+      num_stages: 1
+      num_outs: 1 # output intensity only
+    Discriminator:
+      type: NLayerDisWith3DSupport  # support both 2d image slice and 3d image patch
+      in_channel: 4 # intensity(1) + coord(3) todo: check if the coord embedding will be needed in the future
+      num_layers: 4
+
+
+trainer:
+  logging_every: 10
+  eval_period: 5000
+  total_step: 100000
+  train_precision: 32 # todo: 16-fixed in the future
+
+optimizer:
+  warmup_steps: 500
+  decay_steps: [60000, 7000, 80000]
+  decay_rate: 0.5
+  g_opt:
+    lr: 1.0e-3
+    beta1: 0.9
+    beta2: 0.999
+  d_opt:
+    lr: 1.0e-4
+    beta1: 0.9
+    beta2: 0.999
+
+loss:
+  l2:
+    use_l2: True
+    weight: 1.0
+  pcp:
+    use_pcp: True
+    weights_path: './'
+    weight: 0.2
+  fm:
+    use_fm: True
+    weight: 1.0
+  GAN:
+    use_GAN: True
+    loss_type: lsgan
+    weight: 1.0
+
+
+
+env:
+  save_log_dir: ./logs
+  gpus: [1,]
+
+
+MAE_pretrain:
+  arch: vit_base
+  enc_arch: MAEViTEncoder
+  dec_arch: MAEViTDecoder
+  patchembed: 'PatchEmbed3D'
+  pos_embed_type: 'sincos'
+  mask_ratio: 0.75
+  patch_size: 32
+  in_chans: 1
+  encoder_embed_dim: 768
+  encoder_depth: 12
+  encoder_num_heads: 12
+  decoder_embed_dim: 384
+  decoder_depth: 8
+  decoder_num_heads: 12
+  mask_decoder: true
+
+
+
+
+
+

@@ -1,0 +1,75 @@
+import argparse
+import os
+
+from pytorch_lightning import Trainer, loggers
+from pytorch_lightning.callbacks import ModelCheckpoint, RichProgressBar
+
+from models.inpaint_model import Inpaint3DModel
+from networks.tsvi import create_networks
+from utils.parse_config import ConfigParser
+
+import torch
+import numpy as np
+import random
+
+
+def main(args, config):
+    ckpt_callback = ModelCheckpoint(f'ckpts/{args.exp_name}/models', monitor='val_total_loss_mean',
+                                    mode='min', save_top_k=-1, save_last=True)
+    bar_callback = RichProgressBar(refresh_rate=1)
+
+    save_log_dir = config["env"]["save_log_dir"]
+    os.makedirs(save_log_dir, exist_ok=True)
+
+    offline = True if args.debug else False
+    log_model = False if args.debug else True
+
+    logger = loggers.WandbLogger(
+        name=args.exp_name,
+        project='tsvi_for_3d_inpainting',
+        save_dir=save_log_dir,
+        offline=offline,
+        log_model=log_model)
+
+    tsvi_networks = create_networks(config)
+
+    model = Inpaint3DModel(tsvi_networks, config, 'ckpts/' + args.exp_name)
+    num_sanity_val_steps = 0 if config['trainer']['fast_dev_run'] else 5
+
+    train_precision = config['trainer'].get('train_precision', 32)
+
+    trainer = Trainer(max_steps=config['trainer']['total_step'],
+                      callbacks=[ckpt_callback, bar_callback],
+                      logger=logger,
+                      devices=config['env']['gpus'],
+                      log_every_n_steps=config['trainer']['logging_every'],
+                      num_sanity_val_steps=num_sanity_val_steps,  # set val test before the training
+                      val_check_interval=config['trainer']['eval_period'],
+                      benchmark=True,
+                      accelerator='cuda',  # if args.num_gpus > 1 else None,
+                      detect_anomaly=True,
+                      precision=train_precision)
+
+    trainer.fit(model, ckpt_path=args.resume)
+
+
+if __name__ == "__main__":
+    # todo: support the CLI function in pytorch_lightning in the future
+    args = argparse.ArgumentParser(description='PyTorch Template')
+    args.add_argument('-c', '--config', default=None, type=str,
+                      help='config file path (default: None)')
+    args.add_argument('-e', '--exp_name', default=None, type=str)
+    args.add_argument('-r', '--resume', default=None, type=str)
+    args.add_argument('-d', '--debug', action='store_true')
+    args = args.parse_args()
+
+    config = ConfigParser.from_args(args, mkdir=True)
+    SEED = 123
+    torch.manual_seed(SEED)
+    torch.cuda.manual_seed_all(SEED)
+    np.random.seed(SEED)
+    random.seed(SEED)
+
+    args.num_gpus = len(config['env']['gpus'])
+
+    main(args, config)

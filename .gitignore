@@ -128,7 +128,5 @@ dmypy.json
 .pyre/
 
 MAE3d_pretrain/outputs/*
-
+ade20k/
 data_repo/
-!data_repo/code
-

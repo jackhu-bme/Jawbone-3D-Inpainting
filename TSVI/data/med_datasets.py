@@ -67,7 +67,8 @@ class Inpaint3DTrainingDataset(Dataset):
         else:
             image = self.get_image_item(idx)
             mask = self.get_mask_item(idx)
-            batch_data = {"image": image, "mask": mask}
+            batch_data = {"image": image, "mask": mask, "image_shape": image.shape} # image shape generated to avoid multiple times calculation in latter code
+            # todo: check after using dataloader, whether the image_shape will be changed into list of batch data info
             transformed_batch_data = apply_transform(self.transform, batch_data)
             return transformed_batch_data
 
