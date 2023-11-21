@@ -39,7 +39,7 @@ class SimpleMLPDecoder(nn.Module):
         return nn.Sequential(*layers)
 
     def forward(self, sampled_feats):
-        # 2 situations: 1. sampled_feats is a list of tensors, 2. sampled_feats is a tensor
+        # 2 situations: 1. sampled_feats is a list of tensors, 2. sampled_feats is a tensor, then duplicate in the end to gen 3 view results
         if isinstance(sampled_feats, list):
             out_list = []
             for sampled_feat in sampled_feats:
@@ -47,7 +47,7 @@ class SimpleMLPDecoder(nn.Module):
                 out_list.append(out)
             return out_list
         elif isinstance(sampled_feats, torch.Tensor):
-            return self.forward_single_tensor(sampled_feats)
+            return [self.forward_single_tensor(sampled_feats),] * 3
         else:
             raise NotImplementedError
 

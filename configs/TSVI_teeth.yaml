@@ -170,6 +170,8 @@ model:
       use_unmasked_for_gen: true
       use_unmasked_for_discr: true
       mask_scale_mode: 'nearest'
+    Options:
+      D_reg_interval: 1
 
 
 trainer:

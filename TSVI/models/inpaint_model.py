@@ -19,7 +19,7 @@ class Inpaint3DModel(pl.LightningModule):
         self.D = model_dict["discriminator"]
         self.config = config
         self.ckpt_path = ckpt_path
-        self.sampled_gen_img_for_train = None  # just used as buffer for storing gen image for training
+        self.sampled_gen_img_list_for_train = None  # just used as buffer for storing gen image for training
         self.sampler_dict = None # just used as buffer for storing sampler dict for training
 
         # adv loss
@@ -49,22 +49,25 @@ class Inpaint3DModel(pl.LightningModule):
 
     def run_G(self, items):
         # todo: check the sample progress
-        out, sampler_dict = self.G.forward(items)
-        sampled_image = self.G.sampler.sample_by_dict(items['image'], sampler_dict)
-        sampled_mask = self.G.sampler.sample_by_dict(items['mask'], sampler_dict)
-        combined_out = sampled_image * (1 - sampled_mask) + out * sampled_mask
-        return combined_out, out, sampled_image, sampled_mask, sampler_dict
+        out_list, sampler_dict = self.G.forward(items)
+        sampled_image_list = self.G.sampler.sample_by_dict(items['image'], sampler_dict)
+        sampled_mask_list = self.G.sampler.sample_by_dict(items['mask'], sampler_dict)
+        combined_out_list = []
+        for out, sampled_image, sampled_mask in zip(out_list, sampled_image_list, sampled_mask_list):
+            combined_out = sampled_image * (1 - sampled_mask) + out * sampled_mask
+            combined_out_list.append(combined_out)
+        return combined_out_list, out_list, sampled_image_list, sampled_mask_list, sampler_dict
 
     def train_G(self, items):
         # the batch contained mae feature maps in items["mae_feats"]
         loss_dict = dict()
         loss_G_all = torch.tensor(0.0, device=items['image'].device)
         items = self.combine_batch_list_on_keys(items, self.keys_to_combine_in_tsvi)
-        _, sampled_gen_img, sampled_image_list, sampled_mask_list, sampler_dict = self.run_G(items)
+        _, sampled_gen_img_list, sampled_image_list, sampled_mask_list, sampler_dict = self.run_G(items)
         # sampled image/mask has shape: (B * slice_dim, C, h_0, w_0) * 3; h0, w0 is the original slice/patch size of the image except for the "slice_dim"
-        self.sampled_gen_img_for_train = sampled_gen_img    # this way of storing gen image is ugly, todo: find a better way
+        self.sampled_gen_img_list_for_train = sampled_gen_img_list    # this way of storing gen image is ugly, todo: find a better way
         self.sampler_dict = sampler_dict
-        gen_logits_list, gen_feats_list = self.D(sampled_gen_img, input_type=sampler_dict["type"])
+        gen_logits_list, gen_feats_list = self.D(sampled_gen_img_list, input_type=sampler_dict["type"])
         # for gen_logits_list, is a 3-element list, contain [axial_logits, coronal_logits, sagittal_logits]
         # for each logits, is a tensor with shape (B * slice_dim, C, h_6, w_6)
         # for gen_feats list, is a 3-element list of list, contain [axial_feats_list, coronal_feats_list, sagittal_feats_list]
@@ -75,13 +78,13 @@ class Inpaint3DModel(pl.LightningModule):
 
         # perceptual loss
         if self.loss_pcp is not None:
-            pcp_loss = self.loss_pcp(sampled_gen_img, items['image'])
+            pcp_loss = self.loss_pcp(sampled_gen_img_list, items['image'])
             loss_G_all += pcp_loss
             loss_dict['pcp'] = pcp_loss
 
         # feature matching
         if self.config['feature_matching']['weight'] > 0:
-            _, real_feats_list = self.D(sampled_image, input_type=sampler_dict["type"])
+            _, real_feats_list = self.D(sampled_image_list, input_type=sampler_dict["type"])
             fm_loss = feature_matching_loss(gen_feats_list, real_feats_list) * self.config['feature_matching'][
                 'weight']   # todo: remove the use of mask in feature matching loss implementation
             loss_G_all += fm_loss
@@ -89,28 +92,34 @@ class Inpaint3DModel(pl.LightningModule):
 
         # L1 loss
         if self.config['l1']['use_l1']:
-            per_pixel_l1 = F.l1_loss(sampled_gen_img, sampled_image, reduction='none')
-            l1_mask = sampled_mask * self.config['l1']['weight_missing'] + (1 - sampled_mask) * self.config['l1'][
-                'weight_known']
-            l1_loss = (per_pixel_l1 * l1_mask).mean()
-            loss_G_all += l1_loss
-            loss_dict['l1'] = l1_loss
+            l1_loss_total = 0.
+            for sampled_gen_img, sampled_image, sampled_mask in zip(sampled_gen_img_list, sampled_image_list,
+                                                                    sampled_mask_list):
+                per_pixel_l1 = F.l1_loss(sampled_gen_img, sampled_image, reduction='none')
+                l1_mask = sampled_mask * self.config['l1']['weight_missing'] + (1 - sampled_mask) * self.config['l1'][
+                    'weight_known']
+                l1_loss = (per_pixel_l1 * l1_mask).mean()
+                l1_loss_total += l1_loss
+            loss_G_all += l1_loss_total
+            loss_dict['l1'] = l1_loss_total
         return loss_G_all, loss_dict
 
 
     def train_D(self, items, do_GP=True):
         items = self.combine_batch_list_on_keys(items, ['image', 'mask'])
         real_img_tmp = items['image'].requires_grad_(do_GP)
-        real_logits, _ = self.D.forward(real_img_tmp)
-        # _, gen_img = self.run_G(items)
-        gen_img = self.gen_img_for_train
-        gen_logits, _ = self.D.forward(gen_img.detach())
-        dis_real_loss, grad_penalty = discriminator_real_loss(real_batch=real_img_tmp, discr_real_pred=real_logits,
-                                                              gp_coef=self.adv_args['gp_coef'], do_GP=do_GP)
-        dis_fake_loss = discriminator_fake_loss(discr_fake_pred=gen_logits, mask=items['mask'], args=self.adv_args)
+        sampled_real_img_tmp_list = self.G.sampler.sample_by_dict(real_img_tmp, self.sampler_dict)
+        sampled_mask_list = self.G.sampler.sample_by_dict(items['mask'], self.sampler_dict)
+        real_logits_list, _ = self.D.forward(sampled_real_img_tmp_list)
+        sampled_gen_img_list = self.sampled_gen_img_list_for_train
+        gen_logits_list, _ = self.D.forward([sampled_gen_img.detach() for sampled_gen_img in sampled_gen_img_list])
+        dis_real_loss, grad_penalty = discriminator_real_loss(real_batch_list=sampled_real_img_tmp_list,
+                                                              discr_real_pred_list=real_logits_list,
+                                                              gp_coef=self.adv_loss_config['gp_coef'], do_GP=do_GP)
+        dis_fake_loss = discriminator_fake_loss(discr_fake_pred_list=gen_logits_list, mask_list=sampled_mask_list, configs=self.adv_loss_config)
         loss_dict = {'d_real': dis_real_loss, 'd_fake': dis_fake_loss}
         if do_GP:
-            grad_penalty = grad_penalty * self.D_reg_interval
+            grad_penalty = grad_penalty * self.config["Option"]["D_reg_interval"]
             loss_dict['gp'] = grad_penalty
         loss_D_all = dis_real_loss + dis_fake_loss + grad_penalty
 

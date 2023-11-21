@@ -69,7 +69,7 @@ class NLayer3DDiscriminator(nn.Module):
 
 
     def forward_slices(self, slices, slice_dim=None):
-        # shape: (B, C, H, W, D)
+        # shape: (B, C, H, W, D) , suitable for both slice data and the volume data (which is seen as slices from 3 views)
         # slice_dim: the dimension to slice, 2 for H, 3 for W, 4 for D
         # permute the slice dim right after batch dim
         # then reshape to (B * slice_dim, C, h, w)
@@ -83,8 +83,7 @@ class NLayer3DDiscriminator(nn.Module):
         return outs, mid_feats
 
 
-
-    def forward_slices_list(self, slices_list):
+    def forward_list(self, slices_list):
         assert  len(slices_list) == 3, "the length of slices list should be 3, the 3 views of the 3D volume"
         # shape: (B, C, H, W, D)
         outs_list = []
@@ -97,30 +96,14 @@ class NLayer3DDiscriminator(nn.Module):
         return outs_list, mid_feats_list
 
 
-    def forward_volume(self, volume):
-        """convert to slices list, by splitting on each view, combined in a list, and then feed into forward_slices"""
-        # shape of each volume: (B, C, H, W, D)
-        assert len(volume.shape) == 5, "the shape of the volume should be (B, C, H, W, D)"
-        outs_list = []
-        mid_feats_list = []
-        for i in range(3):
-            outs, mid_feats = self.forward_slices(volume, slice_dim=i+2)
-            outs_list.append(outs)
-            mid_feats_list.append(mid_feats)
-        return outs_list, mid_feats_list
-
-
     def forward(self, inputs, input_type="SliceSampler"):
         # inputs: (B, C, H, W, D) tensor or a list of 3 tensors, each with shape (B, C, H, W, D)
         # optional input_type: "SliceSampler" or "Patch3DSampler"
         # the input type indicates the data shape type, but no sampling process is contained in discriminator
         # the sampling process is done in the sampler, before fed into the discriminator
-        if input_type == "SliceSampler":
+        if input_type == "SliceSampler" or input_type == "Patch3DSampler":
             assert isinstance(inputs, list) and len(inputs) == 3, "the input type should be a list of 3 tensors"
-            return self.forward_slices_list(inputs)
-        elif input_type == "Patch3DSampler":
-            assert isinstance(inputs, torch.Tensor), "the input type should be a tensor"
-            return self.forward_volume(inputs)
+            return self.forward_list(inputs)
         else:
             raise NotImplementedError("the input type is not supported")
 
@@ -129,59 +112,6 @@ class NLayer3DDiscriminator(nn.Module):
 # https://github.com/NiFangBaAGe/CoordFill/blob/5cbc8221a94416de35eba2baeb45b3cb77bc08fb/models/ffc.py
 
 
-
-# reference code from 2d discriminator
-# class NLayerDiscriminator(nn.Module):
-#     def __init__(self, config):
-#         super().__init__()
-#         kw = 4
-#         padw = int(np.ceil((kw - 1.0) / 2))
-#         input_nc = config['input_nc']
-#
-#         self.conv1 = nn.Sequential(
-#             nn.Conv2d(in_channels=input_nc, out_channels=64, kernel_size=kw, stride=2, padding=padw),
-#             nn.LeakyReLU(0.2, inplace=True),
-#         )
-#
-#         self.act = nn.LeakyReLU(0.2, inplace=True)
-#         self.conv2 = nn.Conv2d(in_channels=64, out_channels=128, kernel_size=kw, stride=2, padding=padw)
-#         self.bn2 = nn.BatchNorm2d(128)
-#
-#         self.conv3 = nn.Conv2d(in_channels=128, out_channels=256, kernel_size=kw, stride=2, padding=padw)
-#         self.bn3 = nn.BatchNorm2d(256)
-#
-#         self.conv4 = nn.Conv2d(in_channels=256, out_channels=512, kernel_size=kw, stride=2, padding=padw)
-#         self.bn4 = nn.BatchNorm2d(512)
-#
-#         self.conv5 = nn.Conv2d(in_channels=512, out_channels=512, kernel_size=kw, stride=1, padding=padw)
-#         self.bn5 = nn.BatchNorm2d(512)
-#
-#         self.conv6 = nn.Conv2d(512, 1, kernel_size=kw, stride=1, padding=padw)
-#
-#     def forward(self, x):
-#         conv1 = self.conv1(x)
-#
-#         conv2 = self.conv2(conv1)
-#         conv2 = self.bn2(conv2)
-#         conv2 = self.act(conv2)
-#
-#         conv3 = self.conv3(conv2)
-#         conv3 = self.bn3(conv3)
-#         conv3 = self.act(conv3)
-#
-#         conv4 = self.conv4(conv3)
-#         conv4 = self.bn4(conv4)
-#         conv4 = self.act(conv4)
-#
-#         conv5 = self.conv5(conv4)
-#         conv5 = self.bn5(conv5)
-#         conv5 = self.act(conv5)
-#
-#         conv6 = self.conv6(conv5)
-#
-#         outputs = conv6
-#
-#         return outputs, [conv1, conv2, conv3, conv4, conv5]
 
 
 
