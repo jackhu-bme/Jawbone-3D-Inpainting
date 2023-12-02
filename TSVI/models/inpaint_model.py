@@ -1,24 +1,63 @@
+import os
 import pytorch_lightning as pl
+import torch
 
 import torch.nn.functional as F
+from torch.optim.lr_scheduler import LambdaLR
 
 
 from ..networks.losses import (generator_loss, feature_matching_loss, discriminator_real_loss,
                                discriminator_fake_loss)
 from ..networks.pcp import ResNetPL
 
+
+import nibabel as nib
+
 def add_prefix_to_keys(dct, prefix):
     return {prefix + k: v for k, v in dct.items()}
 
+def get_lr_milestone_decay_with_warmup(optimizer, num_warmup_steps, milestone_steps, gamma, last_epoch=-1):
+
+    def lr_lambda(current_step):
+        if current_step < num_warmup_steps:
+            return float(current_step) / float(max(1, num_warmup_steps))
+        else:
+            lr_weight = 1.0
+            for ms in milestone_steps:
+                if ms < current_step:
+                    lr_weight *= gamma
+        return lr_weight
+
+    return LambdaLR(optimizer, lr_lambda, last_epoch)
+
+def add_suffix_to_name_list(name_list, suffix):
+    names = [name.split(".")[0] for name in name_list]
+    return [name + suffix + ".nii.gz" for name in names]
+
+
+
 class Inpaint3DModel(pl.LightningModule):
-    def __init__(self, model_dict, config, ckpt_path):
+    def __init__(self, model_dict, config, out_path):
         super().__init__()
 
+        self.automatic_optimization = False  # enable manual optimization in pytorch_lightning for GAN training
         self.mae = model_dict["mae"]
         self.G = model_dict["generator"]
         self.D = model_dict["discriminator"]
-        self.config = config
-        self.ckpt_path = ckpt_path
+        self.config = config["model"]
+        self.mae_config = self.config["PretrainedMAE3D"]
+        self.out_path = out_path
+        self.sample_path = os.path.join(self.out_path, "samples")
+        self.eval_path = os.path.join(self.out_path, "validation")
+        self.model_path = os.path.join(self.out_path, "models")
+
+        os.makedirs(self.sample_path, exist_ok=True)
+        os.makedirs(self.eval_path, exist_ok=True)
+        os.makedirs(self.model_path, exist_ok=True)
+
+        self.num_outs= self.config["Generator"]["MLPDecoder"]["num_outs"]
+
+
         self.sampled_gen_img_list_for_train = None  # just used as buffer for storing gen image for training
         self.sampler_dict = None # just used as buffer for storing sampler dict for training
 
@@ -28,26 +67,37 @@ class Inpaint3DModel(pl.LightningModule):
 
         # pcp loss
         if self.loss_config.get("pcp", {"weight": 0})['weight'] > 0:
-            self.loss_pcp = ResNetPL(**self.config['pcp']).to(self.device)
+            self.loss_pcp = ResNetPL(**self.loss_config['pcp']).to(self.device)
         else:
             self.loss_pcp = None
 
-        self.keys_to_combine_in_tsvi = ['image', 'mask', 'mae_feats', 'image_shape']    # todo: check if more keys need to be combined
+
+        self.g_opt_state = None
+        self.d_opt_state = None
 
     @staticmethod
-    def combine_batch_list_on_keys(batch_list, keys):
+    def add_info_in_batch(batch):
         """
-        combine the batch list to get a new batch, the data on the chosen keys are cat on the batch size dim
-        :param batch_list: batch data in a list
-        :param keys: chosen keys
-        :return: the new batch, seem as a single batch, but the chosen data by keys are cat on the batch size dim
+        add the image shape info and the device in the batch, [B, C, H, W, D]
+        plus, mask the image for the masked region
+        :return: batch with image_shape info, [B, C, H, W, D] as batch_shape, [H, W, D] as image_shape
         """
-        new_batch = dict()
-        for key in keys:
-            new_batch[key] = torch.cat([batch[key] for batch in batch_list], dim=0)
-        return new_batch
+        assert "image" in batch.keys()
+        batch_shape = batch["image"].shape
+        batch["batch_shape"] = batch_shape
+        batch["image_shape"] = batch_shape[2:]
+        batch["device"] = batch["image"].device
+        batch["masked_image"] = batch["image"] * (1 - batch["mask"])
+        return batch
 
     def run_G(self, items):
+        """
+        run the generator for the given batch
+        :param items:
+        :param testing: if true, the sampler in the generator will sample all the features from the encoder
+        and use mlp decoder to generate the image of all possible regions
+        :return:
+        """
         # todo: check the sample progress
         out_list, sampler_dict = self.G.forward(items)
         sampled_image_list = self.G.sampler.sample_by_dict(items['image'], sampler_dict)
@@ -58,11 +108,11 @@ class Inpaint3DModel(pl.LightningModule):
             combined_out_list.append(combined_out)
         return combined_out_list, out_list, sampled_image_list, sampled_mask_list, sampler_dict
 
+
     def train_G(self, items):
         # the batch contained mae feature maps in items["mae_feats"]
         loss_dict = dict()
         loss_G_all = torch.tensor(0.0, device=items['image'].device)
-        items = self.combine_batch_list_on_keys(items, self.keys_to_combine_in_tsvi)
         _, sampled_gen_img_list, sampled_image_list, sampled_mask_list, sampler_dict = self.run_G(items)
         # sampled image/mask has shape: (B * slice_dim, C, h_0, w_0) * 3; h0, w0 is the original slice/patch size of the image except for the "slice_dim"
         self.sampled_gen_img_list_for_train = sampled_gen_img_list    # this way of storing gen image is ugly, todo: find a better way
@@ -106,7 +156,6 @@ class Inpaint3DModel(pl.LightningModule):
 
 
     def train_D(self, items, do_GP=True):
-        items = self.combine_batch_list_on_keys(items, ['image', 'mask'])
         real_img_tmp = items['image'].requires_grad_(do_GP)
         sampled_real_img_tmp_list = self.G.sampler.sample_by_dict(real_img_tmp, self.sampler_dict)
         sampled_mask_list = self.G.sampler.sample_by_dict(items['mask'], self.sampler_dict)
@@ -131,45 +180,160 @@ class Inpaint3DModel(pl.LightningModule):
         # todo: to be implemented
         pass
 
+    @staticmethod
+    def combine_g_d_loss_dict(loss_dict_g, loss_dict_d):
+        # assert on overlap in keys between two dict
+        assert len(set(loss_dict_g.keys()).intersection(set(loss_dict_d.keys()))) == 0
+        combined_dict = loss_dict_g.copy()
+        combined_dict.update(loss_dict_d)
+        return combined_dict
 
-    def training_step(self, batch, batch_idx, optimizer_idx):
+
+    def training_step(self, batch, batch_idx):
         """
-
+        after upgrading to pytorch_lightning >=2.0.0, the optimizer idx is no longer supported
+        instead, for GAN training, we have to use the manual optimization method provided by pytorch_lightning
+        here is the link for tutorial: https://lightning.ai/docs/pytorch/stable/model/manual_optimization.html
         :param batch: batch["image"]: 3d image with shape (N, C=1, H, W, D); batch["mask"]: 3d mask with shape (N, C=1, H, W, D)
         :param batch_idx: id of batch
-        :param optimizer_idx: id of optimizer
         :return:
         """
-        # train G if optimizer id is 0, and ema update G
-        # train D if optimizer id is 1
-        if self.global_step % self.sample_period == 0 and optimizer_idx == 0:
-            self._sample(batch)
-        if optimizer_idx == 0:  # step for generator
-            self.G.requires_grad_(True)
-            self.D.requires_grad_(False)
-            self.mae.eval()
-            with torch.no_grad():
-                batch = self.mae.foward_batch_data(batch)   # todo: implement in mae and check if this is correct
-            loss, loss_dict = self.train_G(batch)
-        elif optimizer_idx == 1:  # step for discriminator
-            self.acr.requires_grad_(False)
-            self.D.requires_grad_(True)
-            # processing 1 or multiple layers in train_D
-            loss, loss_dict = self.train_D(batch)
-        else:
-            raise NotImplementedError
-        return dict(loss=loss, log_info=add_prefix_to_keys(loss_dict, 'train/'))
+        # todo: implement the validation sample for visualization in the future
+        # if self.global_step % self.sample_period == 0:
+        #     self._sample(batch)
+        batch = self.add_info_in_batch(batch)
+        self.mae.eval()
+        g_opt, d_opt = self.optimizers()
+        g_sch, d_sch = self.lr_schedulers()
+        ######################
+        # Optimize Generator #
+        ######################
+        self.G.requires_grad_(True)
+        self.D.requires_grad_(False)
+        with torch.no_grad():
+            # todo: check this mae function, make sure the "masked_image" is used as input, not the "image"! avoid the data leaking!
+            batch = self.mae.forward_batch_return_feature(batch, mae_feature_type=self.mae_config["mae_feature_type"], fake_forward=self.mae_config["debug_without_mae"])
+            # the type can be single or multiple, and will be used in the generator according to its needed type
+        loss_g, loss_dict_g = self.train_G(batch)
 
-    def on_train_epoch_end(self):
+        g_opt.zerp_grad()
+        self.manual_backward(loss_g)
+        g_sch.step()
+        ##########################
+        # Optimize Discriminator #
+        ##########################
+        self.G.requires_grad_(False)
+        self.D.requires_grad_(True)
+        # processing 1 or multiple layers in train_D
+        loss_d, loss_dict_d = self.train_D(batch)
+
+        # how did the pl know the loss_d should use d_opt to optimize? not g_opt?
+        # my guess: when config the optimizer, the parameter is given, self.manual_backward, only the d can be optimized when calculating the loss_d
+        d_opt.zero_grad()
+        self.manual_backward(loss_d)
+        d_sch.step()
+
+        loss_dict = self.combine_g_d_loss_dict(loss_dict_g, loss_dict_d)
+        # todo: combine the loss info to log in G and D
+        self.log_dict(add_prefix_to_keys(loss_dict, 'train/'))
+
+    def get_progress_bar_dict(self):
+        # don't show the version number and show the lr of g and d
+        items = super().get_progress_bar_dict()
+        items.pop("v_num", None)
+        if hasattr(self, 'g_lr'):
+            items['g_lr'] = self.g_lr   # this is obtained in the training_step_end
+        if hasattr(self, 'd_lr'):
+            items['d_lr'] = self.d_lr
+        items['size'] = self.img_size
+        return items
+
+
+    def training_step_end(self, batch_parts_outputs):
+        # todo: implement the eam in the future
+        # if self.use_ema:
+        #     # Update ema.
+        #     with torch.no_grad():
+        #         for p_ema, p in zip(self.G_ema.parameters(), self.G.parameters()):
+        #             p_ema.copy_(p.lerp(p_ema, self.config['ema_beta']))
+        #         for b_ema, b in zip(self.G_ema.buffers(), self.G.buffers()):
+        #             b_ema.copy_(b)
+
+        full_loss = (batch_parts_outputs['loss'].mean()
+                     if torch.is_tensor(batch_parts_outputs['loss'])  # loss is not tensor when no discriminator used
+                     else torch.tensor(batch_parts_outputs['loss']).float().requires_grad_(True))
+        log_info = {k: v.mean() for k, v in batch_parts_outputs['log_info'].items()}
+        self.log_dict(log_info, on_step=True, on_epoch=False)   # log the loss info
+        # todo: check if this logging method is compatiable with the latest pytorch_lightning!
+
+        # show learning rate
+        sche = self.trainer.lr_schedulers
+        self.g_lr = sche[0]['scheduler'].get_lr()[0]    # obtain the learning rate for progess bar to show
+        self.d_lr = sche[1]['scheduler'].get_lr()[0]
+
+        return full_loss
+
+
+    def post_process(self, out: torch.Tensor):
+        out = out.detach().cpu().numpy()
+        # scale the intensity
+        a_min, a_max, b_min, b_max = self.config["ValOptions"]["post_process"]
+        out = (out - b_min) / (b_max - b_min) * (a_max - a_min) + a_min # this is the reverse operation, using same parameter in data transforms
+        out_single_list = [out[i] for i in range(out.shape[0])]
+        return out_single_list
+
+    def save_batch(self, result_tuple, name_tuple):
+        for result_list, name_list in zip(result_tuple, name_tuple):
+            for result, name in zip(result_list, name_list):
+                save_path = os.path.join(self.eval_path, name)
+                # save each channel
+                # single channel img
+                if result.shape[0] == 1:
+                    nib.save(result, save_path)
+                # multi-channel img
+                elif result.shape[0] > 1:
+                    for i in range(result.shape[0]):
+                        sub_save_name = name.replace(".nii.gz", "") + f"_sub_{i}.nii.gz"
+                        sub_save_path = os.path.join(self.eval_path, sub_save_name)
+                        nib.save(result[i], sub_save_path)
+
+
+    def cal_metrics(self, batch):
+
         pass
+
 
 
 
     def validation_step(self, batch, batch_idx):
-        pass
+        batch = self.add_image_shape_in_batch(batch)
+        self.mae.eval()
+        self.G.eval()
+        self.D.eval()
+        with torch.no_grad():
+            batch = self.mae.foward_batch_return_feature(batch, type=self.config["mae_feature_type"])
+            outs = self.G.forward_test(batch)
+            batch['outs'] = outs
+            # for saving the generated image, masked image and the original image
+            out_processed_list = self.post_process(outs)
+            ori_image_processed_list = self.post_process(batch['image'])
+            masked_image_processed_list = self.post_process(batch['image'] * (1 - batch['mask']))
+            batch_result_tuple = (out_processed_list, ori_image_processed_list, masked_image_processed_list)
+            name_list = batch['names']
+            batch_name_tuple = (add_suffix_to_name_list(name_list, "_gen"),
+                                  add_suffix_to_name_list(name_list, "_ori"),
+                                  add_suffix_to_name_list(name_list, "_masked"))
+            # todo: calculate the metrics, currently only the l2 distance
+            # todo: save folder add the prefix of training step currently
+            self.save_batch(batch_result_tuple, batch_name_tuple)
 
 
-    def validation_epoch_end(self, outputs):
+    def on_validation_epoch_end(self):
+        # combine the statistics of the validation results
+
+        # make the networks into train mode after validation
+        self.G.train()
+        self.D.train()
         pass
 
     def _sample(self, batch):
@@ -177,8 +341,8 @@ class Inpaint3DModel(pl.LightningModule):
 
 
     def configure_optimizers(self):
-        opt_args = self.args['optimizer']
-        g_optimizer = torch.optim.Adam(self.acr.parameters(), lr=opt_args['g_opt']['lr'],
+        opt_args = self.config['Optimizer']
+        g_optimizer = torch.optim.Adam(self.G.parameters(), lr=opt_args['g_opt']['lr'],
                                        betas=(opt_args['g_opt']['beta1'], opt_args['g_opt']['beta2']), eps=1e-8)
         d_optimizer = torch.optim.Adam(self.D.parameters(), lr=opt_args['d_opt']['lr'],
                                        betas=(opt_args['d_opt']['beta1'], opt_args['d_opt']['beta2']), eps=1e-8)
@@ -189,10 +353,13 @@ class Inpaint3DModel(pl.LightningModule):
         if self.d_opt_state is not None:
             d_optimizer.load_state_dict(self.d_opt_state)
 
+        # this is the scheduler for the generator
+        # todo: check and reimplement this step strategy in the pytorch lightning 2.0 manual optimization!
         g_sche = get_lr_milestone_decay_with_warmup(g_optimizer, num_warmup_steps=opt_args['warmup_steps'],
                                                     milestone_steps=opt_args['decay_steps'],
                                                     gamma=opt_args['decay_rate'])
         g_sche = {'scheduler': g_sche, 'interval': 'step'}  # called after each training step
+        # this is the scheduler for the discriminator
         d_sche = get_lr_milestone_decay_with_warmup(d_optimizer, num_warmup_steps=opt_args['warmup_steps'],
                                                     milestone_steps=opt_args['decay_steps'],
                                                     gamma=opt_args['decay_rate'])

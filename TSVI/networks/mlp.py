@@ -1,10 +1,17 @@
 import torch.nn as nn
+from tqdm import tqdm
 
-class SimpleMLPDecoder(nn.Module):
+
+
+
+
+
+class SimpleMLP(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
         self.mlp = self.create_mlp()
+        self.test_batch_size = config["test_batch_size"]
 
     def create_mlp(self):
         in_channels = self.config["in_channels"]
@@ -26,7 +33,7 @@ class SimpleMLPDecoder(nn.Module):
             )
             layers.append(layer)
         # last layer, no norm layer
-        linear_last = nn.Linear(middle_channels, self.config["out_channels"])
+        linear_last = nn.Linear(middle_channels, self.config["num_outs"])
         # sigmoid
         if self.config["out_activation_type"] == "Sigmoid":
             layer_last = nn.Sequential(linear_last, nn.Sigmoid())
@@ -50,6 +57,29 @@ class SimpleMLPDecoder(nn.Module):
             return [self.forward_single_tensor(sampled_feats),] * 3
         else:
             raise NotImplementedError
+
+    # todo: finish this function with embedder, and check whether the memory of already test_finished batch will be released when debugging run_time
+    def forward_test_with_embedder(self, sampled_feats, embedder):
+        # only one situation: sampled_feats is [tensor,] with only one tensor
+        assert isinstance(sampled_feats, list) and len(sampled_feats) == 1
+        # when testing, the tensor has shape [B, C, H, W, D] and the H*W*D is extremely huge
+        # first convert to shape [B, C, N] -> [B, N, C] -> [B * N, C] then forward
+        # so we need to split the tensor into several parts and then forward
+        # for each part, has shape of [test_batch_size, C]
+        B, C, H, W, D = sampled_feats[0].shape
+        sampled_feats = sampled_feats[0].view(B, C, -1).permute((0, 2, 1))  # [B, N, C]
+        sampled_feats = sampled_feats.view(-1, C)  # [B * N, C]
+        out_tmp_list = []
+        print(f"start testing with batch size {self.test_batch_size}, total {sampled_feats.shape[0]} points")
+        for i in tqdm(range(0, sampled_feats.shape[0], self.test_batch_size)):
+            out_tmp = self.mlp(sampled_feats[i:i + self.test_batch_size])
+            out_tmp_list.append(out_tmp)
+            # todo: check if empty cache of pytorch is necessary
+        out = torch.cat(out_tmp_list, dim=0)
+        out = out.view(B, -1, self.config["out_channels"]).permute((0, 2, 1))  # [B, C_out, N]
+        out = out.view(B, self.config["out_channels"], H, W, D)
+        return out
+
 
 
     def forward_single_tensor(self, sampled_feats):

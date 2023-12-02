@@ -31,17 +31,22 @@ class ConvDownSample(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
+        self.use_spectral_norm = (config["norm_type"] == "SpectralNorm3D")
         self.blocks = self.create_blocks(config)
-        self.use_spectral_norm = (config["norm_type"] == "SpectralNorm3d")
+
 
     def create_blocks(self, config):
         blocks = []
         # first layer
-        out_channels = config["out_channels"] / (2 ** (config["num_blocks"] - 1))
+        out_channels = int(config["out_channels_final"] / (2 ** (config["num_blocks"] - 1)))
         block = nn.Sequential(
             nn.ReflectionPad3d(3),
-            Conv(in_channels=config["in_channels"], out_channels=out_channels, kernel_size=7, stride=1, padding=0, use_spectral_norm=self.use_spectral_norm),
-            nn.Conv3d(in_channels=config["in_channels"], out_channels=out_channels, kernel_size=7, stride=1, padding=0),
+            Conv(in_channels=config["in_channels"], out_channels=out_channels, kernel_size=7, stride=2, padding=0, use_spectral_norm=self.use_spectral_norm),
+            # currently using kernel_size=7 (padding=3), if need to consume less GPU memory, can change to kernel_size=5  (padding=2) / 3 (padding=1)
+            # when using kernel size=7 might be too huge for the first layer, so need to tune this in the future
+            # when batch_size=4, this consumes 23G(peak) 8G(final) GPU memory for this layer simple (precision of torch: float32)
+            # only this layer cost
+            # test scale: teeth data, (480, 320, 320)
             self.create_norm_layer(config["norm_type"], out_channels),
             nn.ReLU(True)
         )
@@ -62,7 +67,7 @@ class ConvDownSample(nn.Module):
     def create_norm_layer(norm_type, out_channels):
         if norm_type == "BatchNorm3d":
             return nn.BatchNorm3d(out_channels)
-        elif norm_type == "SpectralNorm3d":
+        elif norm_type == "SpectralNorm3D":
             return nn.Identity() # this will enable the spectral norm in the Conv class, here just need to add Identity
         else:
             raise NotImplementedError
@@ -75,101 +80,45 @@ class ConvDownSample(nn.Module):
         for block in self.blocks:
             x = block(x)
             feature_maps.append(x)
-        return x, feature_maps
+        return feature_maps # only return the feature maps, not the final output
 
 
-class FourierEmbedder(nn.Module):
-    def __init__(self, config):
-        super().__init__()
-        self.config = config
 
-    @staticmethod
-    def create_single_fn(f_fn, freq):
-        return lambda x: f_fn(x * freq)
-
-    def get_embed_fns(self, embedding_type, include_input=True):
-        if embedding_type == "nerf_fourier_encoding":
-            max_freq_log2 = self.config["max_freq_log2"]
-            num_freqs = self.config["num_freqs"]
-            periodic_fns = [torch.sin, torch.cos]
-            freq_bands = 2. ** torch.linspace(0., max_freq_log2, steps=num_freqs)
-            out_dims = 0
-            embed_fns = []
-            if include_input:
-                embed_fns.append(lambda x: x)
-            for freq in freq_bands:
-                for p_fn in periodic_fns:
-                    embed_fns.append(self.create_single_fn(p_fn, freq))
-                    out_dims += self.input_dim
-
-            return embed_fns, out_dims
-
-    def embed_batch_data(self, batch_inputs):
-        # when having batch inputs, the input has the same shape across different data,
-        # so embedding for single data is enough
-        single_data = batch_inputs[0]
-        single_embedding = self.embed_single_data(single_data)
-        # tile across different data
-        batch_shape = batch_inputs.shape
-        return single_embedding.repeat([batch_shape[0], 1, 1, 1, 1]) # [B, H, W, D, out_dim=3 * num_fns]
-
-    def forward(self, batch_inputs):
-        return self.embed_batch_data(batch_inputs)
-
-
-    def embed_single_data(self, inputs):
-        """
-        embedding the single data by positional encoding
-        :param inputs: single torch tensor data
-        :return:
-        """
-        input_shape = inputs.shape
-        # create the coordinates
-        coords = torch.meshgrid([torch.linspace(-1., 1., steps=input_shape[0]),
-                                    torch.linspace(-1., 1., steps=input_shape[1]),
-                                    torch.linspace(-1., 1., steps=input_shape[2])])
-        # TODO: check the coordinates, maybe better representation exists!
-        coords = torch.stack(coords, -1)
-        # coords = coords.reshape([-1, 3]) # not reshaped, keep, [H, W, D, 3]
-        # embedding the coordinates
-        coords_embedded = torch.cat([fn(coords) for fn in self.embed_fns], -1) # [H, W, D, 3, num_fns]
-        return coords_embedded.reshape([input_shape[0], input_shape[1], input_shape[2], -1])  # [H, W, D, out_dim=3 * num_fns]
-
-    def forward(self, batch_inputs):
-        return self.embed_batch_data(batch_inputs).detach() # detach to avoid gradient calculation, just in case, not needed from my view
-
-
-class FeatureProcessor(nn.Module):
+class FeatureProcessor:
     def __init__(self, config):
         self.config = config
         self.feature_aggregation_type = config["FeatureAggregation"]
         self.point_aggregation_type = config["PointAggregation"]
 
-    def forward(self, mae_feats, encoded_feats, coord_embedding):
+    def __call__(self, mae_feats, encoded_feats, sampled_coord_embedding, sampler_dict):
+        """
+        process features for a single batch
+        scale factor is 32 (r)
+        :param mae_feats: shape: H/r, W/r, D/r (B, C is left out)
+        :param encoded_feats: [(H/r1, W/r1, D/r1), (H/r2, W/r2, D/r2), ... (H/rn, W/rn, D/rn)], (r1=2, rn=r) (B, C is left out)
+        :param sampled_coord_embedding: shape: H/r, W/r, D/r, 3*num_fns todo: check this description after the embedder class is finished
+        :param sampler_dict: to specify the type and range to sample, only generate the features of sampled points from sampled patch/slices
+        :return:
+        """
+        image_shape = sampler_dict["image_shape"]
+        sampler = sampler_dict["sampler_obj"]
         if self.point_aggregation_type == "Interpolation":
-            point_level_shape = encoded_feats[0].shape[2:]  # B,C,H,W,D ->H,W,D
             # interpolate the encoded features to the same shape as the before down-sampled features
-            if isinstance(mae_feats, list):
-                aggregated_mae_feats = [F.interpolate(feat, size=point_level_shape, mode="trilinear", align_corners=True) for feat in mae_feats]
-            elif isinstance(mae_feats, torch.Tensor):
-                aggregated_mae_feats = F.interpolate(mae_feats, size=point_level_shape, mode="trilinear", align_corners=True)
-            else:
-                raise NotImplementedError
-            aggregated_encoded_feats = [F.interpolate(feat, size=point_level_shape, mode="trilinear", align_corners=True) for feat in encoded_feats]
+            aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape, sampler_dict=sampler_dict)
+            aggregated_encoded_feats_multi_views = [sampler.interpolate_sampled_feats(encoded_feat, size=image_shape, sampler_dict=sampler_dict) for encoded_feat in encoded_feats]
         else:
             raise NotImplementedError
         if self.feature_aggregation_type == "AllConcat":
-            if isinstance(aggregated_mae_feats, list):
-                aggregated_feats = aggregated_mae_feats + aggregated_encoded_feats
-                # concat into a single tensor in the channel dim
-                aggregated_feats = torch.cat(aggregated_feats, dim=1)
-            elif isinstance(aggregated_mae_feats, torch.Tensor):
-                aggregated_feats = torch.cat([aggregated_mae_feats] + aggregated_encoded_feats, dim=1)
-            else:
-                raise NotImplementedError
+            # concat the feats of all scales in encoded_feats for each view
+            aggregated_encoded_feats_multi_views_concat = []
+            for i in range(len(aggregated_encoded_feats_multi_views[0])):   # len(aggregated_encoded_feats_multi_views[0]) = 3, for axial, coronal, sagittal
+                single_view_concat = torch.cat([aggregated_encoded_feats_multi_views[j][i] for j in range(len(aggregated_encoded_feats_multi_views))], dim=1)
+                aggregated_encoded_feats_multi_views_concat.append(single_view_concat)
+            # concat the encoded feats with the mae feats
+            aggregated_feats_multi_views = [torch.cat([aggregated_mae_feats_multi_views[i], aggregated_encoded_feats_multi_views_concat[i]], dim=1) for i in range(len(aggregated_mae_feats_multi_views))]
         else:
             raise NotImplementedError
-        return aggregated_feats, coord_embedding
+        return aggregated_feats_multi_views
 
 
 class SimpleConcatBottleNeck(nn.Module):
@@ -178,31 +127,25 @@ class SimpleConcatBottleNeck(nn.Module):
         self.config = config
         self.feature_processor = FeatureProcessor(config["FeatureProcessor"])
 
-    def forward(self, mae_feats, down_sample_feats, coord_embedding):
-        aggregated_feats, coord_embedding = self.feature_processor(mae_feats, down_sample_feats, coord_embedding)
-        # concat the coord embedding to the aggregated features
-        aggregated_feats = torch.cat([coord_embedding, aggregated_feats], dim=1)
-        return aggregated_feats, coord_embedding
+    def forward(self, mae_feats, down_sample_feats, image_shape, sampler_dict):
+        aggregated_feats = self.feature_processor(mae_feats, down_sample_feats, image_shape, sampler_dict)
+        return aggregated_feats
 
 
 def create_down_sampler(config):
     if config["type"] == "Conv3D":
-        return ConvDownSample(config["Conv3D"])
+        return ConvDownSample(config)
     else:
         raise NotImplementedError
 
 def create_bottle_neck(config):
     if config["type"] == "SimpleConcat":
-        return SimpleConcatBottleNeck(config["BottleNeck"])
+        return SimpleConcatBottleNeck(config)
     else:
         raise NotImplementedError
 
 
-def create_coord_embedder(config):
-    if config["type"] == "FourierEmbedder":
-        return FourierEmbedder(config["CoordEmbedder"])
-    else:
-        raise NotImplementedError
+
 
 class TSVI3DEncoder(nn.Module):
     def __init__(self, config):
@@ -210,15 +153,12 @@ class TSVI3DEncoder(nn.Module):
         self.config = config
         self.DownSample = create_down_sampler(config["DownSampling"])
         self.BottleNeck = create_bottle_neck(config["BottleNeck"])
-        self.CoordEmbedder = create_coord_embedder(config["CoordEmbedder"])
 
-    def forward(self, batch):
-        coord_embedding = self.CoordEmbedder(batch["image_shape"])
-        down_sample_feats = self.DownSample.forward_multi_features(batch)
+    def forward(self, batch, sampled_coord_embedding, sampler_dict):
+        down_sample_feats = self.DownSample.forward_multi_features(batch["masked_image"])
         mae_feats = batch["mae_feats"]
-        encoder_feats, coord_embedding = self.BottelNeck(mae_feats, down_sample_feats, coord_embedding)
-        # todo: implement this function
-        return encoder_feats, coord_embedding
+        encoder_feats = self.BottleNeck(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict)
+        return encoder_feats
 
 
 

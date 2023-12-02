@@ -33,9 +33,8 @@ def main(args, config):
         offline=offline,
         log_model=log_model)
 
-    tsvi_networks = create_networks(config)
-
-    # todo: add datamodule and use this datamodule in the trainer
+    tsvi_networks = create_networks(config["model"])
+    inpaint_3d_data = Inpaint3DDataModule(config["datamodule"])
 
     model = Inpaint3DModel(tsvi_networks, config, 'ckpts/' + args.exp_name)
     num_sanity_val_steps = 0 if config['trainer']['fast_dev_run'] else 5
@@ -48,13 +47,16 @@ def main(args, config):
                       devices=config['env']['gpus'],
                       log_every_n_steps=config['trainer']['logging_every'],
                       num_sanity_val_steps=num_sanity_val_steps,  # set val test before the training
-                      val_check_interval=config['trainer']['eval_period'],
+                      # val_check_interval=config['trainer']['eval_period'],
+                      check_val_every_n_epoch=config['trainer']['eval_epoch'],
                       benchmark=True,
                       accelerator='cuda',  # if args.num_gpus > 1 else None,
-                      detect_anomaly=True,
+                      detect_anomaly=args.debug,
                       precision=train_precision)
 
-    trainer.fit(model, ckpt_path=args.resume)
+    torch.set_float32_matmul_precision(config["env"]["torch_float32_mul_precision"])
+
+    trainer.fit(model, datamodule=inpaint_3d_data, ckpt_path=args.resume)
 
 
 if __name__ == "__main__":

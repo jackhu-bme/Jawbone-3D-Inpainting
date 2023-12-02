@@ -1,6 +1,6 @@
 from .generator import TSVIGenerator
 from .discriminator import NLayer3DDiscriminator
-
+from MAE3d.lib.models.mae3d import build_mae3d
 
 # todo: implement this function after debugging mae 3d
 
@@ -9,7 +9,8 @@ from .discriminator import NLayer3DDiscriminator
 
 def create_pretrained_mae(config):
     # create the model and load previous checkpoint
-    pass
+    mae = build_mae3d(config, config["pretrained_path"]) # this config is specially used for MAE3D model
+    return mae
 
 
 # create generator

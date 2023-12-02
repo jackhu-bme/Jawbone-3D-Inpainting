@@ -8,3 +8,7 @@ monai==1.0.0
 matplotlib
 torchprofile
 nibabel
+pytorch_lightning
+pandas
+rich>=10.2.2
+wandb

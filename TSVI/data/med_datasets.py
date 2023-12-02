@@ -18,17 +18,17 @@ import json
 
 def read_json(json_file_path):
     with open(json_file_path, "r") as f:
-        data = json.load(f, encoding="utf-8")
+        data = json.load(f)
     return data
 
 def load_data_split(json_file_path, split_name, base_dir):
     json_file = read_json(json_file_path)
     split_list = json_file[split_name]
-    new_dict = {}
+    new_list_of_dict = []
     for file in split_list:
-        new_dict["image"] = os.path.join(base_dir, file["image"])
-        new_dict["mask"] = os.path.join(base_dir, file["mask"])
-    return new_dict
+        new_dict = {"image": os.path.join(base_dir, file["image"]), "mask": os.path.join(base_dir, file["mask"])}
+        new_list_of_dict.append(new_dict)
+    return new_list_of_dict
 
 class Inpaint3DTrainingDataset(Dataset):
     """
@@ -52,6 +52,8 @@ class Inpaint3DTrainingDataset(Dataset):
         self.get_data_list(config)  # initialize data list, including paired data list and segmentation mask list
         if self.mask_type == "mixed":
             self.paired_ratio = config["mask"]["paired_ratio"]
+        self.image_reader = data.NibabelReader()
+        # todo: check if this is right or not, think about this considering the AddChannel transform, maybe the channel_dim=1 is needed
 
     def __getitem__(self, idx):
         if self.mask_type == "mixed":
@@ -63,29 +65,30 @@ class Inpaint3DTrainingDataset(Dataset):
         else:
             raise ValueError(f"Invalid mask type {self.mask_type}")
         if is_paired:
-            return self.get_paired_item(idx)
+            transformed_batch_data = self.get_paired_item_transformed(idx)
+            transformed_batch_data["image_shape"] = transformed_batch_data["image"].shape[1:]
         else:
             image = self.get_image_item(idx)
             mask = self.get_mask_item(idx)
-            batch_data = {"image": image, "mask": mask, "image_shape": image.shape} # image shape generated to avoid multiple times calculation in latter code
+            batch_data = {"image": image, "mask": mask}
             # todo: check after using dataloader, whether the image_shape will be changed into list of batch data info
             transformed_batch_data = apply_transform(self.transform, batch_data)
-            return transformed_batch_data
+        return transformed_batch_data
 
 
     def __len__(self):
         return len(self.paired_data_list)
 
-    def get_paired_item(self, idx):
+    def get_paired_item_transformed(self, idx):
         batch_item = self.paired_data_list[idx]
         transformed_item = apply_transform(self.transform, batch_item)  # data augmentation
         return transformed_item
 
     def get_image_item(self, idx):
         image_path = self.paired_data_list[idx]["image"]
-        # load image data (.nii.gz) by monai
-        image = data.nibabel_reader(image_path) # todo: check whether use this nibabel_reader works
-        return image
+        # # load image data (.nii.gz) by monai
+        # image = self.image_reader.read(image_path)
+        return image_path
 
     def get_mask_item(self, idx):
         """
@@ -95,8 +98,8 @@ class Inpaint3DTrainingDataset(Dataset):
         """
         rand_idx = random.randint(0, self.segmentation_mask_len - 1)
         mask_path = self.segmentation_mask_list[rand_idx]
-        mask = data.nibabel_reader(mask_path)
-        return mask
+        # mask = self.image_reader.read(mask_path)
+        return mask_path
 
 
     def get_data_list(self, config):
@@ -125,7 +128,7 @@ def get_non_train_dataset(config, mode):
                                                         base_dir=config["data_path"])
         # data demo format: [{'image': 'image_dir/1.nii.gz', 'mask': 'mask_dir/1.nii.gz'},
         # {'image': 'image_dir/2.nii.gz', 'mask': 'mask_dir/2.nii.gz'}]
-        transform = get_data_transform_by_name(mode, config)
+        transform = get_data_transform_by_name(mode, config["transforms"])
         return data.Dataset(data=paired_data_list, transform=transform)
     else:
         raise ValueError(f"Invalid mode {mode} for non_train dataset.")

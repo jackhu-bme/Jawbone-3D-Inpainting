@@ -81,23 +81,24 @@ datamodule:
                     k: 32  # same as the patch size
 
 
-
 model:
   PretrainedMAE3D:
-    arch: vit_base
-    enc_arch: MAEViTEncoder
-    dec_arch: MAEViTDecoder
-    patchembed: 'PatchEmbed3D'
-    pos_embed_type: 'sincos'
-    mask_ratio: 0.75
-    patch_size: 32
-    in_chans: 1
-    encoder_embed_dim: 768
-    encoder_depth: 12
-    encoder_num_heads: 12
-    decoder_embed_dim: 384
-    decoder_depth: 8
-    decoder_num_heads: 12
+    pretrained_path: ./MAE3d/outputs/todo # todo after debugging
+    # todo: check the following options and whether they are needed
+#    arch: vit_base
+#    enc_arch: MAEViTEncoder
+#    dec_arch: MAEViTDecoder
+#    patchembed: 'PatchEmbed3D'
+#    pos_embed_type: 'sincos'
+#    mask_ratio: 0.75
+#    patch_size: 32
+#    in_chans: 1
+#    encoder_embed_dim: 768
+#    encoder_depth: 12
+#    encoder_num_heads: 12
+#    decoder_embed_dim: 384
+#    decoder_depth: 8
+#    decoder_num_heads: 12
     mask_decoder: true
   Generator:
     type: TSVIGenerator
@@ -120,15 +121,18 @@ model:
           FeatureAggregation: AllConcat # also support LastOnly, todo: support all concat with level embedding/ with level start/end token
           PointAggregation: Interpolation # todo: support other aggregation methods, like concat the feature and distance
     Sampler:
-      type: CombinedRandomSampler
-      Sampler_list: # todo: tune the prob of each sampler
-        - type: SliceSampler
-          n_layers_each_view: [ 3, 3, 3 ]
-        - type: Patch3DSampler
-          tag: patch
-          patch_size: [ 16, 16, 16 ]
-          patch_num: 6
-      Prob_list: [ 0.5, 0.5 ]
+      training:
+        type: CombinedRandomSampler
+        Sampler_list: # todo: tune the prob of each sampler
+          - type: SliceSampler
+            n_layers_each_view: [ 3, 3, 3 ]
+          - type: Patch3DSampler
+            tag: patch
+            patch_size: [ 16, 16, 16 ]
+            patch_num: 6
+        Prob_list: [ 0.5, 0.5 ]
+      testing:
+        type: PseudoAllSampler
     MLPDecoder:
       type: SimpleMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
       in_channels: 819 # 24 + 48 + 96 + 192 + 384 + 12 * 6 + 3
@@ -138,6 +142,7 @@ model:
       middle_channel: 256 # coordfill 2d use only 64, todo: tune if 3d network needs more
       num_layers: 5
       num_outs: 1 # output intensity only
+      test_batch_size: 8192  # point-level batch size for inference, need to tune
     Ema_update:
       use_ema: false # not used and supported in this version
       ema_decay: 0.999 # not used and supported in this version
@@ -172,6 +177,12 @@ model:
       mask_scale_mode: 'nearest'
     Options:
       D_reg_interval: 1
+  ValOptions:
+    post_process:
+      a_min: -400.0
+      a_max: 1647.0
+      b_min: 0.0
+      b_max: 1.0
 
 
 trainer:
@@ -193,19 +204,9 @@ optimizer:
     beta1: 0.9
     beta2: 0.999
 
-
-
-
-
 env:
   save_log_dir: ./logs
+  save_outs_dir: ./ckpts
   gpus: [1,]
-
-
-
-
-
-
-
 
 

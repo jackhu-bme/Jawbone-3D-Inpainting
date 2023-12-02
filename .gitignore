@@ -127,6 +127,13 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
-MAE3d_pretrain/outputs/*
+# temperorily ignore the MAE3D module until its debug is finished
+MAE3d
 ade20k/
 data_repo/
+ckpts
+logs
+
+
+
+

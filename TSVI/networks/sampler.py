@@ -1,10 +1,15 @@
 import torch.nn as nn
+import torch.nn.functional as F
 import numpy as np
 import torch
+
+from functools import partial
 
 import warnings
 
 
+# todo: add functions for sampling from feature maps with different scale from the input image, implement this by partial interpolation!(whole part will cause out of memory)
+# todo: add functions for sampling the cord embedding,the embed_fn is passed in as a parameter, then sample the results of this embed_fn
 class SliceSampler(nn.Module):
     def __init__(self, config):
         super().__init__()
@@ -12,44 +17,143 @@ class SliceSampler(nn.Module):
         # n_layers_each_view: [ 3, 3, 3 ] for each corresponding dim, [H, W, D]
         self.n_layers_each_view = config["n_layers_each_view"]
 
-    def sample(self, feats):
+    def sample(self, batch_shape):
+        """
+        sample and return only the random sample dict
+        :param batch_shape:
+        :return:
+        """
+        # randomly sample N slice from each view, combined into a list, [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
+        # each slice tensor has shape [B, C, n_layers_each_view[i], h, w]
+        [random_axial_indexes, random_coronal_indexes, random_sagittal_indexes] = self.gen_random_slice_index(batch_shape)
+        # generate the sampler dict
+        sampler_dict = {"sampler_obj": self, "type": "SliceSampler", "axial_indexes": random_axial_indexes,
+                        "coronal_indexes": random_coronal_indexes, "sagittal_indexes": random_sagittal_indexes, "batch_shape": batch_shape, "image_shape": batch_shape[2:]}
+        return sampler_dict
+
+
+    def gen_random_slice_index(self, batch_shape):
+        B, C, H, W, D = batch_shape
+        random_axial_indexes = torch.randint(0, H, (B, self.n_layers_each_view[0]))
+        random_coronal_indexes = torch.randint(0, W, (B, self.n_layers_each_view[1]))
+        random_sagittal_indexes = torch.randint(0, D, (B, self.n_layers_each_view[2]))
+        return [random_axial_indexes, random_coronal_indexes, random_sagittal_indexes]
+
+    def sample_embedding(self, coords, sampler_dict, embed_fns, device):
+        # coords: [B, c=3, H, W, D]
+        # embed_fns: a list of embedding functions
+        # return the sampled embedding
+        B, c, H, W, D = coords.shape
+        axial_indexes, coronal_indexes, sagittal_indexes = sampler_dict["axial_indexes"], sampler_dict["coronal_indexes"], sampler_dict["sagittal_indexes"]
+        # sample first
+        axial_s_coords = torch.gather(coords, 2,
+                                           axial_indexes.view(B, 1, self.n_layers_each_view[0], 1, 1).expand(B, c, self.n_layers_each_view[0], W, D)) # shape: [B, c=3, n_layers_each_view[0], W, D]
+        coronal_s_coords = torch.gather(coords, 3,
+                                            coronal_indexes.view(B, 1, 1, self.n_layers_each_view[1], 1).expand(B, c, H, self.n_layers_each_view[1], D)) # shape: [B, c=3, H, n_layers_each_view[1], D]
+        sagittal_s_coords = torch.gather(coords, 4,
+                                            sagittal_indexes.view(B, 1, 1, 1, self.n_layers_each_view[2]).expand(B, c, H, W, self.n_layers_each_view[2])) # shape: [B, c=3, H, W, n_layers_each_view[2]]
+        # batch embedding the sampled coordinates secondly on the given device
+        embed = partial(self.embed, embed_fns=embed_fns, device=device)
+        [axial_s_e_coords, coronal_s_e_coords, sagittal_s_e_coords] = map(embed, [axial_s_coords, coronal_s_coords, sagittal_s_coords])
+        # s for sampled, e for embedded
+        return [axial_s_e_coords, coronal_s_e_coords, sagittal_s_e_coords]
+
+    @staticmethod
+    def embed(s_coords, embed_fns, device):
+        s_coords = s_coords.to(device)
+        embed_res = []
+        for embed_fn in embed_fns:
+            s_e_coords = embed_fn(s_coords)
+            embed_res.append(s_e_coords)
+        # stack in the channel dim
+        embed_stack = torch.stack(embed_res, dim=1)  # shape: [B, num_fns, c=3, n_layers_each_view[i], h, w]
+        B, num_fns, c, n_layers_each_view_i, h, w = embed_stack.shape
+        embed_stack = embed_stack.view(B, num_fns * c, n_layers_each_view_i, h, w)
+        return embed_stack
+
+
+
+    def interpolate_sampled_feats(self, feats, size, sampler_dict):
+        """
+        interpolate the sampled feats to the same shape as the before down-sampled feats (image-level actually)
+        :param feats:
+        :param size: the image_shape parameter acquired from the sampler_dict/batch
+        :param sampler_dict: for the SliceSampler, "axial_indexes": random_axial_indexes (shape: [B, n_layers_each_view[0]]), so on
+        :return:
+        """
+
+        # first generate the re-scaled coordinates of the slices
+        # then sample the feats according to the re-scaled coordinates, get the interpolation results of the feats for the sampled slices
+        B, C, h, w, d = feats.shape
+        H, W, D = size    # image shape
+        assert H % h == 0 and W % w == 0 and D % d == 0, f"image shape {size} should be divisible by the feats shape {feats.shape}"
+        r_h, r_w, r_d = H // h, W // w, D // d
+        axial_indexes, coronal_indexes, sagittal_indexes = sampler_dict["axial_indexes"], sampler_dict["coronal_indexes"], sampler_dict["sagittal_indexes"]
+
+        all_coords = torch.stack(torch.meshgrid([torch.arange(H), torch.arange(W), torch.arange(D)]), dim=-1)  # use cpu to avoid gpu memory overflow
+        all_coords = all_coords.view(1, H, W, D, 3).expand(B, H, W, D, 3)  # [B, H, W, D, 3], generate the coords for each element in the batch
+
+        rescaled_coords = all_coords / torch.tensor([r_h, r_w, r_d], dtype=torch.float32, device=all_coords.device)  # [B, H, W, D, 3] # todo: check the broadcasting process
+
+        # sample the coords according to the indexes, use the channel dim as the dim to place x, y, z temporarily
+        rescaled_coords = torch.einsum("b h w d c->b c h w d", rescaled_coords)  # [B, C(3), H, W, D]
+
+        _, [axial_rescaled_coords, coronal_rescaled_coords, sagittal_rescaled_coords] = (
+            self.sample_on_feats(rescaled_coords, axial_indexes, coronal_indexes, sagittal_indexes, random=False, reshape=True))
+
+        # interpolate the feats using F.grid_sample on gpu
+
+        axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=True)
+        coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=True)
+        sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=True)
+
+        return [axial_feats, coronal_feats, sagittal_feats]
+
+    def sample_on_feats(self, feats, axial_indexes, coronal_indexes, sagittal_indexes, random=False, reshape=False):
         # feats: [B, C, H, W, D]
         # randomly sample N slice from each view, combined into a list, [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
         # each slice tensor has shape [B, C, n_layers_each_view[i], h, w]
         B, C, H, W, D = feats.shape
-        random_axial_indexes = torch.randint(0, H, (B, self.n_layers_each_view[0]))
-        random_coronal_indexes = torch.randint(0, W, (B, self.n_layers_each_view[1]))
-        random_sagittal_indexes = torch.randint(0, D, (B, self.n_layers_each_view[2]))
+        if random:
+            [random_axial_indexes, random_coronal_indexes, random_sagittal_indexes] = self.gen_random_slice_index(feats.shape)
+        else:
+            random_axial_indexes, random_coronal_indexes, random_sagittal_indexes = axial_indexes, coronal_indexes, sagittal_indexes
         # use torch.gather to collect the corresponding slices
         axial_slice_tensor = torch.gather(feats, 2,
-                                       random_axial_indexes.view(1, 1, self.n_layers_each_view[0], 1, 1).expand(B, C, self.n_layers_each_view[0], W, D))
+                                       random_axial_indexes.view(B, 1, self.n_layers_each_view[0], 1, 1).expand(B, C, self.n_layers_each_view[0], W, D))
         coronal_slice_tensor = torch.gather(feats, 3,
-                                        random_coronal_indexes.view(1, 1, 1, self.n_layers_each_view[1], 1).expand(B, C, H, self.n_layers_each_view[1], D))
+                                        random_coronal_indexes.view(B, 1, 1, self.n_layers_each_view[1], 1).expand(B, C, H, self.n_layers_each_view[1], D))
         sagittal_slice_tensor = torch.gather(feats, 4,
-                                            random_sagittal_indexes.view(1, 1, 1, 1, self.n_layers_each_view[2]).expand(B, C, H, W, self.n_layers_each_view[2]))
-        # generate the sampler dict
-        sampler_dict = {"type": "SliceSampler", "axial_indexes": random_axial_indexes,
-                        "coronal_indexes": random_coronal_indexes, "sagittal_indexes": random_sagittal_indexes, "image_shape": [H, W, D]}
-        return sampler_dict, [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
+                                            random_sagittal_indexes.view(B, 1, 1, 1, self.n_layers_each_view[2]).expand(B, C, H, W, self.n_layers_each_view[2]))
+        # when reshape, put the channel dim in the last
+        if reshape:
+            axial_slice_tensor = axial_slice_tensor.permute((0, 2, 3, 4, 1)).contiguous()
+            coronal_slice_tensor = coronal_slice_tensor.permute((0, 2, 3, 4, 1)).contiguous()
+            sagittal_slice_tensor = sagittal_slice_tensor.permute((0, 2, 3, 4, 1)).contiguous()
 
-    @staticmethod
-    def sample_by_dict(images, sampler_dict):
-        # images: [B, C, H, W, D]
-        # sampler_dict: {"type": "SliceSampler", "axial_indexes": random_axial_indexes,
-        #                     "coronal_indexes": random_coronal_indexes, "sagittal_indexes": random_sagittal_indexes}
-        B, C, H, W, D = images.shape
-        assert sampler_dict["type"] == "SliceSampler"
-        assert sampler_dict["image_shape"] == [H, W, D]
-        random_axial_indexes, H_n = sampler_dict["axial_indexes"], len(sampler_dict["axial_indexes"])
-        random_coronal_indexes, W_n = sampler_dict["coronal_indexes"], len(sampler_dict["coronal_indexes"])
-        random_sagittal_indexes, D_n = sampler_dict["sagittal_indexes"], len(sampler_dict["sagittal_indexes"])
-        axial_slice_tensor = torch.gather(images, 2,
-                                          random_axial_indexes.view(1, 1, H_n, 1, 1).expand(B, C, H_n, W, D))
-        coronal_slice_tensor = torch.gather(images, 3,
-                                            random_coronal_indexes.view(1, 1, 1, W_n, 1).expand(B, C, H, W_n, D))
-        sagittal_slice_tensor = torch.gather(images, 4,
-                                                random_sagittal_indexes.view(1, 1, 1, 1, D_n).expand(B, C, H, W, D_n))
-        return [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
+        # generate the sampler dict
+        sampler_dict = {"sampler_obj": self, "type": "SliceSampler", "axial_indexes": random_axial_indexes,
+                        "coronal_indexes": random_coronal_indexes, "sagittal_indexes": random_sagittal_indexes, "batch_shape": feats.shape, "image_shape": feats.shape[2:]}
+        return sampler_dict, [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
+    #
+    # @staticmethod
+    # def sample_by_dict(images, sampler_dict):
+    #     # images: [B, C, H, W, D]
+    #     # sampler_dict: {"type": "SliceSampler", "axial_indexes": random_axial_indexes,
+    #     #                     "coronal_indexes": random_coronal_indexes, "sagittal_indexes": random_sagittal_indexes}
+    #     B, C, H, W, D = images.shape
+    #     assert sampler_dict["type"] == "SliceSampler"
+    #     assert sampler_dict["image_shape"] == [H, W, D]
+    #     random_axial_indexes, H_n = sampler_dict["axial_indexes"], len(sampler_dict["axial_indexes"])
+    #     random_coronal_indexes, W_n = sampler_dict["coronal_indexes"], len(sampler_dict["coronal_indexes"])
+    #     random_sagittal_indexes, D_n = sampler_dict["sagittal_indexes"], len(sampler_dict["sagittal_indexes"])
+    #     axial_slice_tensor = torch.gather(images, 2,
+    #                                       random_axial_indexes.view(1, 1, H_n, 1, 1).expand(B, C, H_n, W, D))
+    #     coronal_slice_tensor = torch.gather(images, 3,
+    #                                         random_coronal_indexes.view(1, 1, 1, W_n, 1).expand(B, C, H, W_n, D))
+    #     sagittal_slice_tensor = torch.gather(images, 4,
+    #                                             random_sagittal_indexes.view(1, 1, 1, 1, D_n).expand(B, C, H, W, D_n))
+    #     return [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
 
 
 class Patch3DSampler(nn.Module):
@@ -57,21 +161,67 @@ class Patch3DSampler(nn.Module):
         super().__init__()
         self.config = config
         self.patch_size = config["patch_size"]
-        self.patch_num = config["patch_num"]
+        # self.patch_num = config["patch_num"]
+        # todo: currently only one patch can be generated for one image within a batch, this should be modified to support multiple patches
+        # todo: this is ok now, because a bigger patch / more small patches, which one is better is not for sure, currently I turn the patch size bigger instead
+        # todo: this can be interesting in further research
+
+    def sample(self, batch_shape):
+        """
+        sample and return only the random sample dict
+        :param batch_shape:
+        :return:
+        """
+        [start_h, start_w, start_d] = self.gen_random_start_index(batch_shape, self.patch_size)
+        # generate the sampler dict
+        sampler_dict = {"sampler_obj": self, "type": "Patch3DSampler", "start_index": [start_h, start_w, start_d],  "patch_size": self.patch_size, "batch_shape": batch_shape, "image_shape": batch_shape[2:]}
+        return sampler_dict
 
     @staticmethod
-    def patch_sampling(input_tensor, patch_size, random=True, start_h=None, start_w=None, start_d=None):
+    def gen_random_start_index(batch_shape, patch_size):
+        B, C, H, W, D = batch_shape
+        H_p, W_p, D_p = patch_size
+        assert H > H_p and W > W_p and D > D_p
+        start_h = torch.randint(0, H - H_p + 1, (B, ))
+        start_w = torch.randint(0, W - W_p + 1, (B, ))
+        start_d = torch.randint(0, D - D_p + 1, (B, ))
+        return [start_h, start_w, start_d]
+
+
+    def sample_embedding(self, coords, sampler_dict, embed_fns, device):
+        # coords: [B, c=3, H, W, D]
+        # embed_fns: a list of embedding functions
+        # return the sampled embedding
+        B, c, H, W, D = coords.shape
+        start_h, start_w, start_d = sampler_dict["start_index"]
+        # sample patches first based on start_h/w/d
+        sampled_patch, _ = self.sampling_on_feats(coords, self.patch_size, random=False, start_h=start_h, start_w=start_w, start_d=start_d)
+        # (B, c=3, P, P, P) shape for sampled_patch
+        # embedding the sampled coordinates secondly on the given device
+        sampled_patch = sampled_patch.to(device)
+        embed_res = []
+        for embed_fn in embed_fns:
+            s_e_patch = embed_fn(sampled_patch)
+            embed_res.append(s_e_patch)
+        # stack in the channel dim
+        embed_stack = torch.stack(embed_res, dim=1)  # shape: [B, num_fns, c(=3), P, P, P]
+        B, num_fns, c, P_h, P_w, P_d = embed_stack.shape
+        embed_stack = embed_stack.view(B, -1, P_h, P_w, P_d)
+        return [embed_stack, ] * 3  # duplicate the patch tensor for 3 times, to be consistent with the SliceSampler, for better code in InpaintModel3D
+
+
+    # todo: this should be modified, add the patch_num as the number of patches to sample within each element in a batch
+    # sampling patch according to random start h, w, d of each dim
+    def sampling_on_feats(self, input_tensor, patch_size, random=True, start_h=None, start_w=None, start_d=None):
         # input_tensor 大小为 (B, C, H, W, D)，patch_size 为 (P, P, P)
-        B, C, H, W, D = input_tensor.size()
+        B, C, H, W, D = input_tensor.shape
         assert patch_size[0] == patch_size[1] == patch_size[2]
         assert H > patch_size[0] and W > patch_size[1] and D > patch_size[2]
         H_p, W_p, D_p = patch_size
 
         if random:
             # randomly generate the start point of sampling
-            start_h = torch.randint(0, H - H_p + 1, (B,))
-            start_w = torch.randint(0, W - W_p + 1, (B,))
-            start_d = torch.randint(0, D - D_p + 1, (B,))
+            [start_h, start_w, start_d] = self.gen_random_start_index(input_tensor.shape, patch_size)
         else:
             assert start_h is not None and start_w is not None and start_d is not None
 
@@ -88,28 +238,66 @@ class Patch3DSampler(nn.Module):
 
         return sampled_patch, [start_h, start_w, start_d]
 
-    def patch_sampling_return_list(self, input_tensor, patch_size, random=True, start_h=None, start_w=None, start_d=None):
-        sampled_patch, start_index_list = self.patch_sampling(input_tensor, patch_size, random, start_h, start_w, start_d)
-        return [sampled_patch] * 3, start_index_list
+    def interpolate_sampled_feats(self, feats, size, sampler_dict, return_list=True):
+        """
+        interpolate the sampled feats to the same shape as the before down-sampled feats (image-level actually)
+        :param feats:
+        :param size: the image_shape parameter acquired from the sampler_dict/batch
+        :param sampler_dict: for the Patch3DSampler, "start_index": [start_h, start_w, start_d],  "patch_size": self.patch_size
+        :return:
 
-    def sample(self, feats):
-        H, W, D = feats.shape[2:]
-        patch_tensor, start_index_list = self.patch_sampling(feats, self.patch_size, random=True)
-        # generate the sampler dict
-        sampler_dict = {"type": "Patch3DSampler", "start_index": start_index_list, "image_shape": [H, W, D], "patch_size": self.patch_size}
-        return sampler_dict, patch_tensor   # no duplicate when returning for mlp forward
+        """
+        # first generate the re-scaled coordinates of the patches
+        # then sample the feats according to the re-scaled coordinates, get the interpolation results of the feats for the sampled slices
+        B, C, h, w, d = feats.shape
+        H, W, D = size  # image shape
+        assert H % h == 0 and W % w == 0 and D % d == 0, f"image shape {size} should be divisible by the feats shape {feats.shape}"
+        r_h, r_w, r_d = H // h, W // w, D // d
 
-    def sample_by_dict(self, images, sampler_dict):
-        B, C, H, W, D = images.shape
-        assert sampler_dict["type"] == "Patch3DSampler"
-        assert sampler_dict["image_shape"] == [H, W, D]
-        if sampler_dict["patch_size"] != self.patch_size:
-            warnings.warn(f"The patch size: {sampler_dict['patch_size']} of the sampler is different from the input patch size: {self.patch_size}, the input patch size will be used.")
-            # warnings.warn("The patch size of the sampler is different from the input patch size, the input patch size will be used.")
-        start_h, start_w, start_d = sampler_dict["start_index"]
-        patch_tensor_list, _ = self.patch_sampling_return_list(images, sampler_dict['patch_size'], random=False, start_h=start_h, start_w=start_w, start_d=start_d)
-        # duplicate the patch tensor for 3 times, to be consistent with the SliceSampler, for better code in InpaintModel3D
-        return sampler_dict, patch_tensor_list
+        start_index = sampler_dict["start_index"]
+        patch_size = sampler_dict["patch_size"]
+
+        # generate the coords for each element in the batch
+        all_coords = torch.stack(torch.meshgrid([torch.arange(H), torch.arange(W), torch.arange(D)]), dim=-1)  # use cpu to avoid gpu memory overflow
+        all_coords = all_coords.view(1, H, W, D, 3).expand(B, H, W, D, 3)  # [B, H, W, D, 3]
+
+        # generate the re-scaled coordinates of the patches
+        rescaled_coords = all_coords / torch.tensor([r_h, r_w, r_d], dtype=torch.float32, device=all_coords.device)  # [B, H, W, D, 3]
+
+        # sample the coords according to the indexes, use the channel dim as the dim to place x, y, z temporarily
+        rescaled_coords = torch.einsum("b h w d c->b c h w d", rescaled_coords)  # [B, C(3), H, W, D]
+
+        # sample patches first based on start_h/w/d
+        sampled_patch_coords, _ = self.sampling_on_feats(rescaled_coords, patch_size, random=False, start_h=start_index[0], start_w=start_index[1], start_d=start_index[2])
+
+        # interpolate the feats using F.grid_sample on gpu
+        sampled_patch_coords = sampled_patch_coords.to(feats.device)
+        sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=True)
+
+        if return_list:
+            return [sampled_patch_feats, ] * 3
+        else:
+            return sampled_patch_feats
+
+
+
+
+    # def sampling_on_feats_return_list(self, input_tensor, patch_size, random=True, start_h=None, start_w=None, start_d=None):
+    #     sampled_patch, start_index_list = self.sampling_on_feats(input_tensor, patch_size, random, start_h, start_w, start_d)
+    #     return [sampled_patch] * 3, start_index_list
+
+
+    # def sample_by_dict(self, images, sampler_dict):
+    #     B, C, H, W, D = images.shape
+    #     assert sampler_dict["type"] == "Patch3DSampler"
+    #     assert sampler_dict["image_shape"] == [H, W, D]
+    #     if sampler_dict["patch_size"] != self.patch_size:
+    #         warnings.warn(f"The patch size: {sampler_dict['patch_size']} of the sampler is different from the input patch size: {self.patch_size}, the input patch size will be used.")
+    #         # warnings.warn("The patch size of the sampler is different from the input patch size, the input patch size will be used.")
+    #     start_h, start_w, start_d = sampler_dict["start_index"]
+    #     patch_tensor_list, _ = self.sampling_on_feats_return_list(images, sampler_dict['patch_size'], random=False, start_h=start_h, start_w=start_w, start_d=start_d)
+    #     # duplicate the patch tensor for 3 times, to be consistent with the SliceSampler, for better code in InpaintModel3D
+    #     return sampler_dict, patch_tensor_list
 
 
 def create_single_sampler(sub_config):
@@ -117,9 +305,27 @@ def create_single_sampler(sub_config):
         return SliceSampler(sub_config)
     elif sub_config["type"] == "Patch3DSampler":
         return Patch3DSampler(sub_config)
+    elif sub_config["type"] == "PseudoAllSampler":
+        return PseudoAllSampler(sub_config)
     else:
         raise NotImplementedError
 
+# a general sampling way to sample from the input images/features
+def sample_by_dict(sampler_dict, images):
+    sampler = sampler_dict["sampler_obj"]
+    return sampler.sample_by_dict(images, sampler_dict)
+
+class PseudoAllSampler(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+
+    @staticmethod
+    def sample(feats):
+        # feat is the encoded feature map with shape [B, C, H, W, D]
+        # return in a list of this feature map, only one element
+        sample_dict = {"type": "PseudoAllSampler"}
+        return sample_dict, [feats, ]
 
 class CombinedRandomSampler(nn.Module):
     def __init__(self, config):
@@ -144,10 +350,11 @@ class CombinedRandomSampler(nn.Module):
         return sampler_type_ind_dict
 
 
-    def sample(self, aggregated_feats):
+    def sample(self, batch_shape):
         # use numpy to randomly choose a sampler based on corresponding probability
+        # and then just generate the sampler dict
         sampler_index = np.random.choice(len(self.sampler_list), p=self.sampler_prob_list)
-        return self.sampler_list[sampler_index].sample(aggregated_feats)
+        return self.sampler_list[sampler_index].sample(batch_shape)
 
     def sample_by_dict(self, sampler_dict, images):
         # search the sampler index by the type from the sampler dict
