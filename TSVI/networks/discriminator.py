@@ -1,5 +1,6 @@
 import torch.nn as nn
 import numpy as np
+import torch
 
 class NLayer3DDiscriminator(nn.Module):
     """
@@ -33,7 +34,7 @@ class NLayer3DDiscriminator(nn.Module):
         for i in range(n_layers):
             layer = nn.Sequential(
                 nn.Conv2d(in_channels=middle_start_channels * 2**i, out_channels=middle_start_channels * 2**(i+1), kernel_size=kernel_size, stride=2, padding=pad_size),
-                nn.BatchNorm2d(out_channels),
+                nn.BatchNorm2d(middle_start_channels * 2**(i+1)),
                 nn.LeakyReLU(0.2, inplace=True),
             )
             layers.append(layer)
@@ -68,42 +69,44 @@ class NLayer3DDiscriminator(nn.Module):
 
 
 
-    def forward_slices(self, slices, slice_dim=None):
+    def forward_slices(self, slices, coords=None, slice_dim=None):
         # shape: (B, C, H, W, D) , suitable for both slice data and the volume data (which is seen as slices from 3 views)
         # slice_dim: the dimension to slice, 2 for H, 3 for W, 4 for D
         # permute the slice dim right after batch dim
         # then reshape to (B * slice_dim, C, h, w)
         # gen logit of each slice, outs: (B * slice_dim, C, h_6, w_6); mid_feats: [(B * slice_dim, C, h_i, w_i)] for i in range (1, 6)
         # return the outs and mid_feats
+        if coords is not None:
+            slices = torch.cat([slices, coords], dim=1)
         permute_params = self.gen_permute_params(total_dims=5, slice_dim=slice_dim)    # todo: this implementation is ugly, find a better way
         slices = slices.permute(permute_params)
         slices_permuted_shape = slices.shape
         slices = slices.reshape(-1, slices_permuted_shape[2], slices_permuted_shape[3], slices_permuted_shape[4])
-        outs, mid_feats = self.D.foward_simple(slices)
+        outs, mid_feats = self.forward_simple(slices)
         return outs, mid_feats
 
 
-    def forward_list(self, slices_list):
+    def forward_list(self, slices_list, coords=None):
         assert  len(slices_list) == 3, "the length of slices list should be 3, the 3 views of the 3D volume"
         # shape: (B, C, H, W, D)
         outs_list = []
         mid_feats_list = []
         for i, slices in enumerate(slices_list):
             assert len(slices.shape) == 5, "the shape of slices should be (B, C, H, W, D)"
-            outs, mid_feats = self.forward_slices(slices, slice_dim=i+2)
+            outs, mid_feats = self.forward_slices(slices, coords[i], slice_dim=i+2)
             outs_list.append(outs)
             mid_feats_list.append(mid_feats)
         return outs_list, mid_feats_list
 
 
-    def forward(self, inputs, input_type="SliceSampler"):
+    def forward(self, inputs, input_type="SliceSampler", coords=None):
         # inputs: (B, C, H, W, D) tensor or a list of 3 tensors, each with shape (B, C, H, W, D)
         # optional input_type: "SliceSampler" or "Patch3DSampler"
         # the input type indicates the data shape type, but no sampling process is contained in discriminator
         # the sampling process is done in the sampler, before fed into the discriminator
         if input_type == "SliceSampler" or input_type == "Patch3DSampler":
             assert isinstance(inputs, list) and len(inputs) == 3, "the input type should be a list of 3 tensors"
-            return self.forward_list(inputs)
+            return self.forward_list(inputs, coords)
         else:
             raise NotImplementedError("the input type is not supported")
 

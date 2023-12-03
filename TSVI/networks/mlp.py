@@ -2,10 +2,6 @@ import torch.nn as nn
 from tqdm import tqdm
 
 
-
-
-
-
 class SimpleMLP(nn.Module):
     def __init__(self, config):
         super().__init__()
@@ -76,8 +72,8 @@ class SimpleMLP(nn.Module):
             out_tmp_list.append(out_tmp)
             # todo: check if empty cache of pytorch is necessary
         out = torch.cat(out_tmp_list, dim=0)
-        out = out.view(B, -1, self.config["out_channels"]).permute((0, 2, 1))  # [B, C_out, N]
-        out = out.view(B, self.config["out_channels"], H, W, D)
+        out = out.view(B, -1, self.config["num_outs"]).permute((0, 2, 1))  # [B, C_out, N]
+        out = out.view(B, self.config["num_outs"], H, W, D)
         return out
 
 
@@ -85,12 +81,12 @@ class SimpleMLP(nn.Module):
     def forward_single_tensor(self, sampled_feats):
         B, C, H, W, D = sampled_feats.shape
         # transfer H, W, D to B dimension
-        sampled_feats = sampled_feats.view(B, C, -1).permute((1, 2))  # [B, N, C]
+        sampled_feats = sampled_feats.view(B, C, -1).permute((0, 2, 1))  # [B, N, C]
         point_feats = sampled_feats.view(-1, C)  # [B * N, C]
         out = self.mlp(point_feats) # [B * N, C_out]
-        out = out.view(B, -1, self.config["out_channels"]).permute((1, 2))  # [B, C_out, N]
+        out = out.view(B, -1, self.config["num_outs"]).permute((0, 2, 1))  # [B, C_out, N]
         # transfer N to H, W, D dimension
-        out = out.view(B, self.config["out_channels"], H, W, D)
+        out = out.view(B, self.config["num_outs"], H, W, D)
         return out
 
 
@@ -103,19 +99,9 @@ class SimpleMLP(nn.Module):
             raise NotImplementedError
 
 
-    def create_norm_layer(self, norm_type, out_channels):
-        if norm_type == "BatchNorm3d":
-            return nn.BatchNorm3d(out_channels)
+    def create_norm_layer(self, norm_type, num_outs):
+        if norm_type == "BatchNorm":
+            return nn.BatchNorm1d(num_outs)
         else:
             raise NotImplementedError
-
-
-
-
-
-
-
-
-
-
 

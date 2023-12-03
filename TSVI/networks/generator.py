@@ -46,14 +46,14 @@ class TSVIGenerator(nn.Module):
 
     def forward(self, batch):
         sampler_dict = self.train_sampler.sample(batch["batch_shape"])
-        out, sampler_dict = self.forward_sub_batch(batch, sampler_dict)
-        return out, sampler_dict
+        out, sampler_dict, sampled_coord_embedding = self.forward_sub_batch(batch, sampler_dict)
+        return out, sampler_dict, sampled_coord_embedding
 
     def forward_sub_batch(self, batch, sampler_dict):
         sampled_coord_embedding = self.embedder(batch["batch_shape"], sampler_dict, batch["device"])  # embed the sampled coordinates (get sampled range info from the sampled dict)
         sampled_aggregated_feats = self.encoder.forward(batch, sampled_coord_embedding, sampler_dict)  # the encoder should give feats for each point after the bottleneck with point feature aggregation (include the coordinate embeddings)
         out = self.mlp_decoder.forward(sampled_aggregated_feats)
-        return out, sampler_dict
+        return out, sampler_dict, sampled_coord_embedding
 
     def forward_test(self, batch):
         num_sample_iterations = self.test_sampler.cal_sample_iterations(batch["batch_shape"])   # todo: implement this function
@@ -61,7 +61,7 @@ class TSVIGenerator(nn.Module):
         sampler_dict_list = []
         for i in range(num_sample_iterations):
             sampler_dict = self.test_sampler.sample_on_iter(batch["batch_shape"], iter=i)   # todo: implement this function
-            out, sampler_dict = self.forward_sub_batch(batch, sampler_dict) # todo: implement this function
+            out, sampler_dict, _ = self.forward_sub_batch(batch, sampler_dict) # todo: implement this function
             out_list.append(out)
             sampler_dict_list.append(sampler_dict)
         return out_list, sampler_dict_list

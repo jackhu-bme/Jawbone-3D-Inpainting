@@ -118,6 +118,8 @@ class FeatureProcessor:
             aggregated_feats_multi_views = [torch.cat([aggregated_mae_feats_multi_views[i], aggregated_encoded_feats_multi_views_concat[i]], dim=1) for i in range(len(aggregated_mae_feats_multi_views))]
         else:
             raise NotImplementedError
+        # concat the aggregated_feats_multi_view with the sampled_coord_embedding
+        aggregated_feats_multi_views = [torch.cat([aggregated_feats_multi_views[i], sampled_coord_embedding[i]], dim=1) for i in range(len(aggregated_feats_multi_views))]
         return aggregated_feats_multi_views
 
 
@@ -127,8 +129,9 @@ class SimpleConcatBottleNeck(nn.Module):
         self.config = config
         self.feature_processor = FeatureProcessor(config["FeatureProcessor"])
 
-    def forward(self, mae_feats, down_sample_feats, image_shape, sampler_dict):
-        aggregated_feats = self.feature_processor(mae_feats, down_sample_feats, image_shape, sampler_dict)
+
+    def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict):
+        aggregated_feats = self.feature_processor(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict)
         return aggregated_feats
 
 

@@ -153,7 +153,7 @@ model:
           - type: Patch3DSampler
             tag: patch
             patch_size: [ 64, 64, 64 ]
-        Prob_list: [ 0.9, 0.1 ]
+        Prob_list: [ 0.5, 0.5 ]
       testing:
         type: PseudoAllSampler
     CoordEmbedder:
@@ -176,10 +176,10 @@ model:
           PointAggregation: Interpolation # todo: support other aggregation methods, like concat the feature and distance
     MLPDecoder:
       type: SimpleMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
-      in_channels: 819 # 24 + 48 + 96 + 192 + 384 + 12 * 6 + 3
+      in_channels: 1143 # 24 + 48 + 96 + 192 + 384 (multi-scale encoded) + 12 * 6(sin, cos) + 3(xyz) + 324(mae)
       activation_type: ReLU
       out_activation_type: Sigmoid
-      norm_type: BatchNorm3d
+      norm_type: BatchNorm
       middle_channels: 256 # coordfill 2d use only 64, todo: tune if 3d network needs more
       num_layers: 5
       num_outs: 1 # output intensity only
@@ -189,7 +189,7 @@ model:
       ema_decay: 0.999 # not used and supported in this version
   Discriminator:
     type: NLayerDisWith3DSupport  # support both 2d image slice and 3d image patch
-    in_channels: 4 # intensity(1) + coord(3) todo: check if the coord embedding will be needed in the future
+    in_channels: 76 # intensity(1) + coord embedding(3 * 12* 2 + 3) todo: check if the coord embedding will be needed in the future
     middle_start_channels: 64
     out_channels: 1
     num_middle_layers: 4  # all layers: first layer(1) + middle_layers(n) + last layer(1), all (n+2) layers
@@ -199,6 +199,7 @@ model:
       use_l2: True
       weight: 1.0
     pcp:
+      choose_slice_ratio: 0.2
       weights_path: './'
       weight: 0.2
     fm:

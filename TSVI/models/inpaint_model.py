@@ -99,25 +99,26 @@ class Inpaint3DModel(pl.LightningModule):
         :return:
         """
         # todo: check the sample progress
-        out_list, sampler_dict = self.G.forward(items)
-        sampled_image_list = self.G.sampler.sample_by_dict(items['image'], sampler_dict)
-        sampled_mask_list = self.G.sampler.sample_by_dict(items['mask'], sampler_dict)
+        out_list, sampler_dict, sampled_coord_embeddings = self.G.forward(items)
+        sampler = sampler_dict["sampler_obj"]
+        sampled_image_list = sampler.sample_by_dict(items['image'], sampler_dict)
+        sampled_mask_list = sampler.sample_by_dict(items['mask'], sampler_dict)
         combined_out_list = []
         for out, sampled_image, sampled_mask in zip(out_list, sampled_image_list, sampled_mask_list):
             combined_out = sampled_image * (1 - sampled_mask) + out * sampled_mask
             combined_out_list.append(combined_out)
-        return combined_out_list, out_list, sampled_image_list, sampled_mask_list, sampler_dict
+        return combined_out_list, out_list, sampled_image_list, sampled_mask_list, sampler_dict, sampled_coord_embeddings
 
 
     def train_G(self, items):
         # the batch contained mae feature maps in items["mae_feats"]
         loss_dict = dict()
         loss_G_all = torch.tensor(0.0, device=items['image'].device)
-        _, sampled_gen_img_list, sampled_image_list, sampled_mask_list, sampler_dict = self.run_G(items)
+        _, sampled_gen_img_list, sampled_image_list, sampled_mask_list, sampler_dict, sampled_coord_embeddings = self.run_G(items)
         # sampled image/mask has shape: (B * slice_dim, C, h_0, w_0) * 3; h0, w0 is the original slice/patch size of the image except for the "slice_dim"
         self.sampled_gen_img_list_for_train = sampled_gen_img_list    # this way of storing gen image is ugly, todo: find a better way
         self.sampler_dict = sampler_dict
-        gen_logits_list, gen_feats_list = self.D(sampled_gen_img_list, input_type=sampler_dict["type"])
+        gen_logits_list, gen_feats_list = self.D(sampled_gen_img_list, input_type=sampler_dict["type"], coords = sampled_coord_embeddings)
         # for gen_logits_list, is a 3-element list, contain [axial_logits, coronal_logits, sagittal_logits]
         # for each logits, is a tensor with shape (B * slice_dim, C, h_6, w_6)
         # for gen_feats list, is a 3-element list of list, contain [axial_feats_list, coronal_feats_list, sagittal_feats_list]
@@ -128,9 +129,12 @@ class Inpaint3DModel(pl.LightningModule):
 
         # perceptual loss
         if self.loss_pcp is not None:
-            pcp_loss = self.loss_pcp(sampled_gen_img_list, items['image'])
-            loss_G_all += pcp_loss
-            loss_dict['pcp'] = pcp_loss
+            pcp_loss_total = 0.
+            for sampled_gen_image, sampled_image in zip(sampled_gen_img_list, sampled_image_list):
+                pcp_loss = self.loss_pcp(sampled_gen_image.repeat(1, 3, 1, 1, 1), sampled_image.repeat(1, 3, 1, 1, 1))
+                pcp_loss_total += pcp_loss
+            loss_G_all += pcp_loss_total
+            loss_dict['pcp'] = pcp_loss_total
 
         # feature matching
         if self.config['feature_matching']['weight'] > 0:

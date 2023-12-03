@@ -135,25 +135,25 @@ class SliceSampler(nn.Module):
         sampler_dict = {"sampler_obj": self, "type": "SliceSampler", "axial_indexes": random_axial_indexes,
                         "coronal_indexes": random_coronal_indexes, "sagittal_indexes": random_sagittal_indexes, "batch_shape": feats.shape, "image_shape": feats.shape[2:]}
         return sampler_dict, [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
-    #
-    # @staticmethod
-    # def sample_by_dict(images, sampler_dict):
-    #     # images: [B, C, H, W, D]
-    #     # sampler_dict: {"type": "SliceSampler", "axial_indexes": random_axial_indexes,
-    #     #                     "coronal_indexes": random_coronal_indexes, "sagittal_indexes": random_sagittal_indexes}
-    #     B, C, H, W, D = images.shape
-    #     assert sampler_dict["type"] == "SliceSampler"
-    #     assert sampler_dict["image_shape"] == [H, W, D]
-    #     random_axial_indexes, H_n = sampler_dict["axial_indexes"], len(sampler_dict["axial_indexes"])
-    #     random_coronal_indexes, W_n = sampler_dict["coronal_indexes"], len(sampler_dict["coronal_indexes"])
-    #     random_sagittal_indexes, D_n = sampler_dict["sagittal_indexes"], len(sampler_dict["sagittal_indexes"])
-    #     axial_slice_tensor = torch.gather(images, 2,
-    #                                       random_axial_indexes.view(1, 1, H_n, 1, 1).expand(B, C, H_n, W, D))
-    #     coronal_slice_tensor = torch.gather(images, 3,
-    #                                         random_coronal_indexes.view(1, 1, 1, W_n, 1).expand(B, C, H, W_n, D))
-    #     sagittal_slice_tensor = torch.gather(images, 4,
-    #                                             random_sagittal_indexes.view(1, 1, 1, 1, D_n).expand(B, C, H, W, D_n))
-    #     return [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
+
+    @staticmethod
+    def sample_by_dict(images, sampler_dict):
+        # images: [B, C, H, W, D]
+        # sampler_dict: {"type": "SliceSampler", "axial_indexes": random_axial_indexes,
+        #                     "coronal_indexes": random_coronal_indexes, "sagittal_indexes": random_sagittal_indexes}
+        B, C, H, W, D = images.shape
+        assert sampler_dict["type"] == "SliceSampler"
+        assert sampler_dict["image_shape"] == [H, W, D]
+        random_axial_indexes, H_n = sampler_dict["axial_indexes"], len(sampler_dict["axial_indexes"])
+        random_coronal_indexes, W_n = sampler_dict["coronal_indexes"], len(sampler_dict["coronal_indexes"])
+        random_sagittal_indexes, D_n = sampler_dict["sagittal_indexes"], len(sampler_dict["sagittal_indexes"])
+        axial_slice_tensor = torch.gather(images, 2,
+                                          random_axial_indexes.view(1, 1, H_n, 1, 1).expand(B, C, H_n, W, D))
+        coronal_slice_tensor = torch.gather(images, 3,
+                                            random_coronal_indexes.view(1, 1, 1, W_n, 1).expand(B, C, H, W_n, D))
+        sagittal_slice_tensor = torch.gather(images, 4,
+                                                random_sagittal_indexes.view(1, 1, 1, 1, D_n).expand(B, C, H, W, D_n))
+        return [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
 
 
 class Patch3DSampler(nn.Module):
@@ -195,8 +195,8 @@ class Patch3DSampler(nn.Module):
         B, c, H, W, D = coords.shape
         start_h, start_w, start_d = sampler_dict["start_index"]
         # sample patches first based on start_h/w/d
-        sampled_patch, _ = self.sampling_on_feats(coords, self.patch_size, random=False, start_h=start_h, start_w=start_w, start_d=start_d)
-        # (B, c=3, P, P, P) shape for sampled_patch
+        sampled_patch, _ = self.sampling_on_feats(coords, self.patch_size, random=False, start_h=start_h, start_w=start_w, start_d=start_d, reshape=True)
+        # (B, P, P, P, c=3) shape for sampled_patch
         # embedding the sampled coordinates secondly on the given device
         sampled_patch = sampled_patch.to(device)
         embed_res = []
@@ -204,15 +204,15 @@ class Patch3DSampler(nn.Module):
             s_e_patch = embed_fn(sampled_patch)
             embed_res.append(s_e_patch)
         # stack in the channel dim
-        embed_stack = torch.stack(embed_res, dim=1)  # shape: [B, num_fns, c(=3), P, P, P]
-        B, num_fns, c, P_h, P_w, P_d = embed_stack.shape
-        embed_stack = embed_stack.view(B, -1, P_h, P_w, P_d)
+        embed_stack = torch.stack(embed_res, dim=1)  # shape: [B, num_fns, P, P, P, c(=3)]
+        B, num_fns, P_h, P_w, P_d, c = embed_stack.shape
+        embed_stack = embed_stack.permute((0, 1, 5, 2, 3, 4)).reshape(B, -1, P_h, P_w, P_d)
         return [embed_stack, ] * 3  # duplicate the patch tensor for 3 times, to be consistent with the SliceSampler, for better code in InpaintModel3D
 
 
     # todo: this should be modified, add the patch_num as the number of patches to sample within each element in a batch
     # sampling patch according to random start h, w, d of each dim
-    def sampling_on_feats(self, input_tensor, patch_size, random=True, start_h=None, start_w=None, start_d=None):
+    def sampling_on_feats(self, input_tensor, patch_size, random=True, start_h=None, start_w=None, start_d=None, reshape=False):
         # input_tensor 大小为 (B, C, H, W, D)，patch_size 为 (P, P, P)
         B, C, H, W, D = input_tensor.shape
         assert patch_size[0] == patch_size[1] == patch_size[2]
@@ -226,15 +226,18 @@ class Patch3DSampler(nn.Module):
             assert start_h is not None and start_w is not None and start_d is not None
 
         # convert the start point to a 1d continuous index range list
-        indices_h = torch.arange(H_p).view(1, H_p) + start_h.view(B, 1)
-        indices_w = torch.arange(W_p).view(1, W_p) + start_w.view(B, 1)
-        indices_d = torch.arange(D_p).view(1, D_p) + start_d.view(B, 1)
+        indices_h = (torch.arange(H_p).view(1, H_p) + start_h.view(B, 1)).to(input_tensor.device)
+        indices_w = (torch.arange(W_p).view(1, W_p) + start_w.view(B, 1)).to(input_tensor.device)
+        indices_d = (torch.arange(D_p).view(1, D_p) + start_d.view(B, 1)).to(input_tensor.device)
 
         # use torch.gather to sequentially sample the indexes from 3 views
         # shape change: (B, C, H, W, D) -> (B, C, P, W, D) -> (B, C, P, P, D) -> (B, C, P, P, P) to the final sampled patch
         sampled_patch = torch.gather(input_tensor, 2, indices_h.unsqueeze(1).unsqueeze(3).unsqueeze(4).expand(-1, C, -1, W, D))
         sampled_patch = torch.gather(sampled_patch, 3, indices_w.unsqueeze(1).unsqueeze(2).unsqueeze(4).expand(-1, C, H_p, -1, D))
         sampled_patch = torch.gather(sampled_patch, 4, indices_d.unsqueeze(1).unsqueeze(2).unsqueeze(3).expand(-1, C, H_p, W_p, -1))
+
+        if reshape:
+            sampled_patch = sampled_patch.permute((0, 2, 3, 4, 1)).contiguous()
 
         return sampled_patch, [start_h, start_w, start_d]
 
@@ -244,6 +247,7 @@ class Patch3DSampler(nn.Module):
         :param feats:
         :param size: the image_shape parameter acquired from the sampler_dict/batch
         :param sampler_dict: for the Patch3DSampler, "start_index": [start_h, start_w, start_d],  "patch_size": self.patch_size
+        :param return_list: whether to return a list of the same element, for better code in InpaintModel3D
         :return:
 
         """
@@ -268,7 +272,7 @@ class Patch3DSampler(nn.Module):
         rescaled_coords = torch.einsum("b h w d c->b c h w d", rescaled_coords)  # [B, C(3), H, W, D]
 
         # sample patches first based on start_h/w/d
-        sampled_patch_coords, _ = self.sampling_on_feats(rescaled_coords, patch_size, random=False, start_h=start_index[0], start_w=start_index[1], start_d=start_index[2])
+        sampled_patch_coords, _ = self.sampling_on_feats(rescaled_coords, patch_size, random=False, start_h=start_index[0], start_w=start_index[1], start_d=start_index[2], reshape=True)
 
         # interpolate the feats using F.grid_sample on gpu
         sampled_patch_coords = sampled_patch_coords.to(feats.device)
@@ -279,25 +283,22 @@ class Patch3DSampler(nn.Module):
         else:
             return sampled_patch_feats
 
+    def sampling_on_feats_return_list(self, input_tensor, patch_size, random=True, start_h=None, start_w=None, start_d=None):
+        sampled_patch, start_index_list = self.sampling_on_feats(input_tensor, patch_size, random, start_h, start_w, start_d)
+        return [sampled_patch] * 3, start_index_list
 
 
-
-    # def sampling_on_feats_return_list(self, input_tensor, patch_size, random=True, start_h=None, start_w=None, start_d=None):
-    #     sampled_patch, start_index_list = self.sampling_on_feats(input_tensor, patch_size, random, start_h, start_w, start_d)
-    #     return [sampled_patch] * 3, start_index_list
-
-
-    # def sample_by_dict(self, images, sampler_dict):
-    #     B, C, H, W, D = images.shape
-    #     assert sampler_dict["type"] == "Patch3DSampler"
-    #     assert sampler_dict["image_shape"] == [H, W, D]
-    #     if sampler_dict["patch_size"] != self.patch_size:
-    #         warnings.warn(f"The patch size: {sampler_dict['patch_size']} of the sampler is different from the input patch size: {self.patch_size}, the input patch size will be used.")
-    #         # warnings.warn("The patch size of the sampler is different from the input patch size, the input patch size will be used.")
-    #     start_h, start_w, start_d = sampler_dict["start_index"]
-    #     patch_tensor_list, _ = self.sampling_on_feats_return_list(images, sampler_dict['patch_size'], random=False, start_h=start_h, start_w=start_w, start_d=start_d)
-    #     # duplicate the patch tensor for 3 times, to be consistent with the SliceSampler, for better code in InpaintModel3D
-    #     return sampler_dict, patch_tensor_list
+    def sample_by_dict(self, images, sampler_dict):
+        B, C, H, W, D = images.shape
+        assert sampler_dict["type"] == "Patch3DSampler"
+        assert sampler_dict["image_shape"] == (H, W, D)
+        if sampler_dict["patch_size"] != self.patch_size:
+            warnings.warn(f"The patch size: {sampler_dict['patch_size']} of the sampler is different from the input patch size: {self.patch_size}, the input patch size will be used.")
+            # warnings.warn("The patch size of the sampler is different from the input patch size, the input patch size will be used.")
+        start_h, start_w, start_d = sampler_dict["start_index"]
+        patch_tensor_list, _ = self.sampling_on_feats_return_list(images, sampler_dict['patch_size'], random=False, start_h=start_h, start_w=start_w, start_d=start_d)
+        # duplicate the patch tensor for 3 times, to be consistent with the SliceSampler, for better code in InpaintModel3D
+        return patch_tensor_list
 
 
 def create_single_sampler(sub_config):
