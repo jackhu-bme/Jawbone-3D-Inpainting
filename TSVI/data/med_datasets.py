@@ -66,7 +66,6 @@ class Inpaint3DTrainingDataset(Dataset):
             raise ValueError(f"Invalid mask type {self.mask_type}")
         if is_paired:
             transformed_batch_data = self.get_paired_item_transformed(idx)
-            transformed_batch_data["image_shape"] = transformed_batch_data["image"].shape[1:]
         else:
             image = self.get_image_item(idx)
             mask = self.get_mask_item(idx)

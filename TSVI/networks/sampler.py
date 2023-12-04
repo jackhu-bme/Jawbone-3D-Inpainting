@@ -143,16 +143,16 @@ class SliceSampler(nn.Module):
         #                     "coronal_indexes": random_coronal_indexes, "sagittal_indexes": random_sagittal_indexes}
         B, C, H, W, D = images.shape
         assert sampler_dict["type"] == "SliceSampler"
-        assert sampler_dict["image_shape"] == [H, W, D]
-        random_axial_indexes, H_n = sampler_dict["axial_indexes"], len(sampler_dict["axial_indexes"])
-        random_coronal_indexes, W_n = sampler_dict["coronal_indexes"], len(sampler_dict["coronal_indexes"])
-        random_sagittal_indexes, D_n = sampler_dict["sagittal_indexes"], len(sampler_dict["sagittal_indexes"])
+        assert sampler_dict["image_shape"] == (H, W, D)
+        random_axial_indexes, H_n = sampler_dict["axial_indexes"], sampler_dict["axial_indexes"].shape[1] # the axial indexes has shape: (B, n_layers_each_view[0])
+        random_coronal_indexes, W_n = sampler_dict["coronal_indexes"], sampler_dict["coronal_indexes"].shape[1]
+        random_sagittal_indexes, D_n = sampler_dict["sagittal_indexes"], sampler_dict["sagittal_indexes"].shape[1]
         axial_slice_tensor = torch.gather(images, 2,
-                                          random_axial_indexes.view(1, 1, H_n, 1, 1).expand(B, C, H_n, W, D))
+                                          random_axial_indexes.view(B, 1, H_n, 1, 1).expand(B, C, H_n, W, D).to(images.device))
         coronal_slice_tensor = torch.gather(images, 3,
-                                            random_coronal_indexes.view(1, 1, 1, W_n, 1).expand(B, C, H, W_n, D))
+                                            random_coronal_indexes.view(B, 1, 1, W_n, 1).expand(B, C, H, W_n, D).to(images.device))
         sagittal_slice_tensor = torch.gather(images, 4,
-                                                random_sagittal_indexes.view(1, 1, 1, 1, D_n).expand(B, C, H, W, D_n))
+                                                random_sagittal_indexes.view(B, 1, 1, 1, D_n).expand(B, C, H, W, D_n).to(images.device))
         return [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
 
 
@@ -207,7 +207,7 @@ class Patch3DSampler(nn.Module):
         embed_stack = torch.stack(embed_res, dim=1)  # shape: [B, num_fns, P, P, P, c(=3)]
         B, num_fns, P_h, P_w, P_d, c = embed_stack.shape
         embed_stack = embed_stack.permute((0, 1, 5, 2, 3, 4)).reshape(B, -1, P_h, P_w, P_d)
-        return [embed_stack, ] * 3  # duplicate the patch tensor for 3 times, to be consistent with the SliceSampler, for better code in InpaintModel3D
+        return [embed_stack, embed_stack.clone(), embed_stack.clone()]  # duplicate the patch tensor for 3 times, to be consistent with the SliceSampler, for better code in InpaintModel3D
 
 
     # todo: this should be modified, add the patch_num as the number of patches to sample within each element in a batch
@@ -279,13 +279,13 @@ class Patch3DSampler(nn.Module):
         sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=True)
 
         if return_list:
-            return [sampled_patch_feats, ] * 3
+            return [sampled_patch_feats, sampled_patch_feats.clone(), sampled_patch_feats.clone()]
         else:
             return sampled_patch_feats
 
     def sampling_on_feats_return_list(self, input_tensor, patch_size, random=True, start_h=None, start_w=None, start_d=None):
         sampled_patch, start_index_list = self.sampling_on_feats(input_tensor, patch_size, random, start_h, start_w, start_d)
-        return [sampled_patch] * 3, start_index_list
+        return [sampled_patch, sampled_patch.clone(), sampled_patch.clone()], start_index_list
 
 
     def sample_by_dict(self, images, sampler_dict):

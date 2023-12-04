@@ -82,7 +82,7 @@ class SimpleMLP(nn.Module):
         B, C, H, W, D = sampled_feats.shape
         # transfer H, W, D to B dimension
         sampled_feats = sampled_feats.view(B, C, -1).permute((0, 2, 1))  # [B, N, C]
-        point_feats = sampled_feats.view(-1, C)  # [B * N, C]
+        point_feats = sampled_feats.reshape(-1, C)  # [B * N, C]
         out = self.mlp(point_feats) # [B * N, C_out]
         out = out.view(B, -1, self.config["num_outs"]).permute((0, 2, 1))  # [B, C_out, N]
         # transfer N to H, W, D dimension

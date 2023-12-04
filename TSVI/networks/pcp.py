@@ -45,13 +45,13 @@ class ResNetPL(nn.Module):
         # return as a tuple
         return tuple(new_order)
 
-    def forward_slices(self, pred_slices, target_slices, slice_dim=None):
-    # shape: (B, C, H, W, D) , suitable for both slice data and the volume data (which is seen as slices from 3 views)
+    def forward_slices(self, pred_slices, target_slices, slice_dim=None, convert_channels=True, choose_slice_ratio=1.0):
+        # shape: (B, C, H, W, D) , suitable for both slice data and the volume data (which is seen as slices from 3 views)
         # slice_dim: the dimension to slice, 2 for H, 3 for W, 4 for D
         # permute the slice dim right after batch dim
         # then reshape to (B * slice_dim, C, h, w)
-        # gen logit of each slice, outs: (B * slice_dim, C, h_6, w_6); mid_feats: [(B * slice_dim, C, h_i, w_i)] for i in range (1, 6)
         # return the outs and mid_feats
+
         permute_params = self.gen_permute_params(total_dims=5, slice_dim=slice_dim)    # todo: this implementation is ugly, find a better way
         pred_slices = pred_slices.permute(permute_params)
         target_slices = target_slices.permute(permute_params)
@@ -59,6 +59,19 @@ class ResNetPL(nn.Module):
         B, slice_dim, C, h, w = pred_slices.shape
         pred_slices = pred_slices.reshape(-1, C, h, w)
         target_slices = target_slices.reshape(-1, C, h, w)
+        # sample a subset of slices
+        if choose_slice_ratio < 1.0:
+            num_slices = pred_slices.shape[0]
+            num_chosen_slices = int(num_slices * choose_slice_ratio)
+            chosen_indices = torch.randperm(num_slices)[:num_chosen_slices]
+            pred_slices = pred_slices[chosen_indices]
+            target_slices = target_slices[chosen_indices]
+        assert C == 3 or C == 1, "the channel of pred_slices and target_slices should be 1 or 3"
+        if convert_channels:
+            if C == 1:
+                # convert to 3 channels using repeat
+                pred_slices = pred_slices.repeat(1, 3, 1, 1)
+                target_slices = target_slices.repeat(1, 3, 1, 1)
         loss = self.forward(pred_slices, target_slices)
         return loss
 
@@ -71,8 +84,7 @@ class ResNetPL(nn.Module):
         assert len(pred_slices_list) == 3 and len(target_slices_list) == 3, "the length of slices list should be 3, the 3 views of the 3D volume"
         # shape: (B, C, H, W, D)
         total_loss = 0.
-        for i, pred_slices, target_slices in enumerate(zip(pred_slices_list, target_slices_list)):
-            assert len(pred_slices.shape) == 5 and len(target_slices) == 5, "the shape of slices should be (B, C, H, W, D)"
+        for i, (pred_slices, target_slices) in enumerate(zip(pred_slices_list, target_slices_list)):
             single_view_loss = self.forward_slices(pred_slices, target_slices, slice_dim=i + 2, choose_slice_ratio=choose_slice_ratio)
             total_loss += single_view_loss
         return total_loss

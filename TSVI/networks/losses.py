@@ -69,9 +69,14 @@ def feature_matching_loss(fake_features_list, target_features_list, mask_list=No
             res = res / norm
         return res
     loss_total = 0.
-    for fake_features, target_features, mask in zip(fake_features_list, target_features_list, mask_list):
-        loss_single = feature_matching_loss_single(fake_features, target_features, mask)
-        loss_total += loss_single
+    if mask_list is not None:
+        for fake_features, target_features, mask in zip(fake_features_list, target_features_list, mask_list):
+            loss_single = feature_matching_loss_single(fake_features, target_features, mask)
+            loss_total += loss_single
+    else:
+        for fake_features, target_features in zip(fake_features_list, target_features_list):
+            loss_single = feature_matching_loss_single(fake_features, target_features)
+            loss_total += loss_single
     return loss_total
 
 
@@ -79,7 +84,7 @@ def feature_matching_loss(fake_features_list, target_features_list, mask_list=No
 def make_r1_gp(discr_real_pred, real_batch):
     if torch.is_grad_enabled():
         grad_real = torch.autograd.grad(outputs=discr_real_pred.sum(), inputs=real_batch, create_graph=True)[0]
-        grad_penalty = (grad_real.view(grad_real.shape[0], -1).norm(2, dim=1) ** 2).mean()
+        grad_penalty = (grad_real.reshape(grad_real.shape[0], -1).norm(2, dim=1) ** 2).mean()
     else:
         grad_penalty = 0
     real_batch.requires_grad = False
@@ -107,11 +112,23 @@ def discriminator_real_loss(real_batch_list, discr_real_pred_list, gp_coef, do_G
 def discriminator_fake_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=None, configs=None):
     # the configs comes from config part specified for this loss
     # todo: add these configs in the config
-    fake_loss = 0.
-    dis_f = F.softplus if ["type"] == "softplus" else None
-    for discr_fake_pred in discr_fake_pred_list:
-        fake_loss += F.softplus(discr_fake_pred).mean() * ['weight'] if dis_f is not None else None # todo: check this function
-    return fake_loss
+    fake_loss_total = 0.
+    if configs["type"] == "softplus":
+        dis_f = F.softplus
+    else:
+        raise NotImplementedError("the type of discriminator fake loss is not supported")
+    for discr_fake_pred, mask in zip(discr_fake_pred_list, mask_list):
+        if not configs['use_unmasked_for_discr'] or configs['mask_as_fake_target']:
+            fake_loss = dis_f(discr_fake_pred)
+            # == if masked region should be treated differently
+            mask = interpolate_mask(mask, discr_fake_pred.shape[-2:], configs['allow_scale_mask'], configs['mask_scale_mode'])
+            # use_unmasked_for_discr=False only makes sense for fakes;
+            # for reals there is no difference between two regions
+            fake_loss = fake_loss * mask
+            if configs['mask_as_fake_target']:
+                fake_loss = fake_loss + (1 - mask) * F.softplus(-discr_fake_pred)
+            fake_loss_total += fake_loss.mean() * configs['weight']
+    return fake_loss_total
 
 
 

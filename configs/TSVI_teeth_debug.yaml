@@ -1,7 +1,7 @@
 datamodule:
     train:
-        batch_size: 1
-        num_workers: 1
+        batch_size: 2
+        num_workers: 2
     val:
         batch_size: 4
         num_workers: 4
@@ -149,7 +149,7 @@ model:
         type: CombinedRandomSampler
         Sampler_list: # todo: tune the prob of each sampler
           - type: SliceSampler
-            n_layers_each_view: [ 3, 3, 3 ]
+            n_layers_each_view: [ 2, 2, 2 ]
           - type: Patch3DSampler
             tag: patch
             patch_size: [ 64, 64, 64 ]
@@ -195,9 +195,10 @@ model:
     num_middle_layers: 4  # all layers: first layer(1) + middle_layers(n) + last layer(1), all (n+2) layers
     kernel_size: 4
   Loss:
-    l2:
-      use_l2: True
-      weight: 1.0
+    l1:
+      use_l1: True
+      weight_missing: 1.0
+      weight_known: 1.0
     pcp:
       choose_slice_ratio: 0.2
       weights_path: './'
@@ -207,7 +208,7 @@ model:
       weight: 1.0
     adv:
       use_adv: True
-      type: softplus # todo: support more type, likelsgan
+      type: softplus # todo: support more type, like lsgan
       weight: 1.0
       gp_coef: 0.001
       mask_as_fake_target: true # false for single D logits
