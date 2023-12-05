@@ -156,6 +156,7 @@ class TSVI3DEncoder(nn.Module):
         self.config = config
         self.DownSample = create_down_sampler(config["DownSampling"])
         self.BottleNeck = create_bottle_neck(config["BottleNeck"])
+        self.test_downsample_cache = None   # avoid multi forward down-sampling of the same batch in test time
 
     def forward(self, batch, sampled_coord_embedding, sampler_dict):
         down_sample_feats = self.DownSample.forward_multi_features(batch["masked_image"])
@@ -163,7 +164,14 @@ class TSVI3DEncoder(nn.Module):
         encoder_feats = self.BottleNeck(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict)
         return encoder_feats
 
+    def forward_single_test(self, batch, sampled_coord_embedding, sampler_dict):
+        # only for test
+        if self.test_downsample_cache is None:
+            self.test_downsample_cache = self.DownSample.forward_multi_features(batch["masked_image"])
+        down_sample_feats = self.test_downsample_cache
+        mae_feats = batch["mae_feats"]
+        encoder_feats = self.BottleNeck(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict)
+        return encoder_feats
 
-
-
-
+    def empty_cache(self):
+        self.test_downsample_cache = None

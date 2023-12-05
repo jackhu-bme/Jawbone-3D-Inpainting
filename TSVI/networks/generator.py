@@ -1,9 +1,11 @@
 import torch.nn as nn
+import torch
 
 from .encoder import TSVI3DEncoder
-from .sampler import CombinedRandomSampler, PseudoAllSampler
+from .sampler import CombinedRandomSampler, SliceSampler
 from .embedder import FourierEmbedder
 from .mlp import SimpleMLP
+from tqdm import tqdm
 
 # 3d cnn encoder (including down-sampling and bottleneck)
 def create_encoder(config):
@@ -13,8 +15,8 @@ def create_encoder(config):
 def create_sub_volume_sampler(config):
     if config["type"] == "CombinedRandomSampler":
         return CombinedRandomSampler(config)
-    elif config["type"] == "PseudoAllSampler":
-        return PseudoAllSampler(config)
+    elif config["type"] == "SliceSampler":
+        return SliceSampler(config)
     else:
         raise NotImplementedError
 
@@ -49,22 +51,31 @@ class TSVIGenerator(nn.Module):
         out, sampler_dict, sampled_coord_embedding = self.forward_sub_batch(batch, sampler_dict)
         return out, sampler_dict, sampled_coord_embedding
 
-    def forward_sub_batch(self, batch, sampler_dict):
+    def forward_sub_batch(self, batch, sampler_dict, to_cpu=False):
         sampled_coord_embedding = self.embedder(batch["batch_shape"], sampler_dict, batch["device"])  # embed the sampled coordinates (get sampled range info from the sampled dict)
         sampled_aggregated_feats = self.encoder.forward(batch, sampled_coord_embedding, sampler_dict)  # the encoder should give feats for each point after the bottleneck with point feature aggregation (include the coordinate embeddings)
         out = self.mlp_decoder.forward(sampled_aggregated_feats)
-        return out, sampler_dict, sampled_coord_embedding
+        if to_cpu:
+            out = out[0].cpu()
+            torch.cuda.empty_cache()
+            return out
+        else:
+            return out, sampler_dict, sampled_coord_embedding
 
     def forward_test(self, batch):
-        num_sample_iterations = self.test_sampler.cal_sample_iterations(batch["batch_shape"])   # todo: implement this function
+        B, C, H, W, D = batch["batch_shape"]
+        sampler_dict_list = self.test_sampler.create_sampler_dict_list(batch["batch_shape"])
         out_list = []
-        sampler_dict_list = []
-        for i in range(num_sample_iterations):
-            sampler_dict = self.test_sampler.sample_on_iter(batch["batch_shape"], iter=i)   # todo: implement this function
-            out, sampler_dict, _ = self.forward_sub_batch(batch, sampler_dict) # todo: implement this function
+        for sampler_dict in tqdm(sampler_dict_list):
+            out = self.forward_sub_batch(batch, sampler_dict, to_cpu=True)
             out_list.append(out)
-            sampler_dict_list.append(sampler_dict)
-        return out_list, sampler_dict_list
+        # combine elements in out_list, now only support splitting on the H dim, so concat on the H dim
+        out = torch.cat(out_list, dim=2)
+        assert out.shape[2:] == (H, W, D), f"the shape of the output is not correct when testing, the shape is {out.shape[2:]}, but the target shape is {(H, W, D)}"
+        # todo: empty the cache of the encoder
+        self.encoder.empty_cache()
+        return out
+
 
 
 

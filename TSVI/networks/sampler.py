@@ -15,7 +15,10 @@ class SliceSampler(nn.Module):
         super().__init__()
         self.config = config
         # n_layers_each_view: [ 3, 3, 3 ] for each corresponding dim, [H, W, D]
-        self.n_layers_each_view = config["n_layers_each_view"]
+        # self.n_layers_each_view = config["n_layers_each_view"]
+        self.n_layers_each_view = config.get("n_layers_each_view", None)    # for training
+        self.test_batch_size = config.get("test_batch_size", None)  # for testing
+        assert self.n_layers_each_view is not None or self.test_batch_size is not None, "n_layers_each_view or test_batch_size should be specified in the config"
 
     def sample(self, batch_shape):
         """
@@ -154,6 +157,32 @@ class SliceSampler(nn.Module):
         sagittal_slice_tensor = torch.gather(images, 4,
                                                 random_sagittal_indexes.view(B, 1, 1, 1, D_n).expand(B, C, H, W, D_n).to(images.device))
         return [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
+
+    def create_sampler_dict_list(self, batch_shape):
+        # batch_shape: [B, C, H, W, D]
+        # return a list of sampler_dict
+        # default to split on the H dim, but actually each dim is ok and the same for mlp decoder
+        # note: currently use a very ugly way to avoid modifying previous functions, sample [bs, 1, 1] slices for axial, coronal sagittal views
+        # note: sample for coronal and sagittal views is only to avoid bugs in the previous functions, the sampled results are not used
+        # todo: modify the previous functions to support sampling for only axial view in the future
+        assert self.test_batch_size is not None, "test_batch_size should be specified in the config"
+        self.n_layers_each_view = [self.test_batch_size, 1, 1]
+        B, C, H, W, D = batch_shape
+        # currently split on H dim is only supported, but actually each dim is ok and the same for mlp decoder
+        n_iters = int(np.ceil(H / self.test_batch_size))
+        sampler_dict_list = []
+        for i in range(n_iters):
+            start_index = i * self.test_batch_size
+            end_index = min((i + 1) * self.test_batch_size, H)
+            # generate the sampler dict
+            axial_indexes = torch.arange(start_index, end_index).unsqueeze(0).expand(B, -1)
+            coronal_indexes = torch.tensor([0,]).unsqueeze(0).expand(B, -1)
+            sagittal_indexes = torch.tensor([0,]).unsqueeze(0).expand(B, -1)
+            sampler_dict = {"sampler_obj": self, "type": "SliceSampler", "axial_indexes": axial_indexes,
+                            "coronal_indexes": coronal_indexes, "sagittal_indexes": sagittal_indexes, "batch_shape": batch_shape, "image_shape": batch_shape[2:]}
+            sampler_dict_list.append(sampler_dict)
+
+        return sampler_dict_list
 
 
 class Patch3DSampler(nn.Module):
@@ -306,8 +335,6 @@ def create_single_sampler(sub_config):
         return SliceSampler(sub_config)
     elif sub_config["type"] == "Patch3DSampler":
         return Patch3DSampler(sub_config)
-    elif sub_config["type"] == "PseudoAllSampler":
-        return PseudoAllSampler(sub_config)
     else:
         raise NotImplementedError
 
@@ -316,17 +343,6 @@ def sample_by_dict(sampler_dict, images):
     sampler = sampler_dict["sampler_obj"]
     return sampler.sample_by_dict(images, sampler_dict)
 
-class PseudoAllSampler(nn.Module):
-    def __init__(self, config):
-        super().__init__()
-        self.config = config
-
-    @staticmethod
-    def sample(feats):
-        # feat is the encoded feature map with shape [B, C, H, W, D]
-        # return in a list of this feature map, only one element
-        sample_dict = {"type": "PseudoAllSampler"}
-        return sample_dict, [feats, ]
 
 class CombinedRandomSampler(nn.Module):
     def __init__(self, config):

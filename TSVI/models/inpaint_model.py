@@ -326,12 +326,15 @@ class Inpaint3DModel(pl.LightningModule):
 
 
     def validation_step(self, batch, batch_idx):
-        batch = self.add_image_shape_in_batch(batch)
+        batch = self.add_info_in_batch(batch)
         self.mae.eval()
         self.G.eval()
         self.D.eval()
         with torch.no_grad():
-            batch = self.mae.foward_batch_return_feature(batch, type=self.config["mae_feature_type"])
+            # todo: check this mae function, make sure the "masked_image" is used as input, not the "image"! avoid the data leaking!
+            batch = self.mae.forward_batch_return_feature(batch, mae_feature_type=self.mae_config["mae_feature_type"],
+                                                          fake_forward=self.mae_config["debug_without_mae"])
+            # the type can be single or multiple, and will be used in the generator according to its needed type
             outs = self.G.forward_test(batch)
             batch['outs'] = outs
             # for saving the generated image, masked image and the original image

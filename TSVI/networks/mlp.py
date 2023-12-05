@@ -1,5 +1,6 @@
 import torch.nn as nn
 from tqdm import tqdm
+import numpy as np
 
 
 class SimpleMLP(nn.Module):
@@ -7,7 +8,6 @@ class SimpleMLP(nn.Module):
         super().__init__()
         self.config = config
         self.mlp = self.create_mlp()
-        self.test_batch_size = config["test_batch_size"]
 
     def create_mlp(self):
         in_channels = self.config["in_channels"]
@@ -75,8 +75,6 @@ class SimpleMLP(nn.Module):
         out = out.view(B, -1, self.config["num_outs"]).permute((0, 2, 1))  # [B, C_out, N]
         out = out.view(B, self.config["num_outs"], H, W, D)
         return out
-
-
 
     def forward_single_tensor(self, sampled_feats):
         B, C, H, W, D = sampled_feats.shape

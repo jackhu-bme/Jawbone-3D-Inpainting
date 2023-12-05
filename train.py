@@ -47,8 +47,8 @@ def main(args, config):
                       devices=config['env']['gpus'],
                       log_every_n_steps=config['trainer']['logging_every'],
                       num_sanity_val_steps=num_sanity_val_steps,  # set val test before the training
-                      # val_check_interval=config['trainer']['eval_period'],
-                      check_val_every_n_epoch=config['trainer']['eval_epoch'],
+                      val_check_interval=config['trainer']['eval_period'],
+                      # check_val_every_n_epoch=config['trainer']['eval_epoch'],
                       benchmark=True,
                       accelerator='cuda',  # if args.num_gpus > 1 else None,
                       detect_anomaly=args.debug,

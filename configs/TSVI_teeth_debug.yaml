@@ -1,10 +1,10 @@
 datamodule:
     train:
-        batch_size: 2
-        num_workers: 2
+        batch_size: 1
+        num_workers: 1
     val:
-        batch_size: 4
-        num_workers: 4
+        batch_size: 1
+        num_workers: 1
     test:
         batch_size: 4
         num_workers: 4
@@ -155,7 +155,8 @@ model:
             patch_size: [ 64, 64, 64 ]
         Prob_list: [ 0.5, 0.5 ]
       testing:
-        type: PseudoAllSampler
+        type: SliceSampler
+        test_batch_size: 3 # tune according to the gpu memory
     CoordEmbedder:
       type: FourierEmbedder
       max_freq_log2: 11
@@ -183,7 +184,6 @@ model:
       middle_channels: 256 # coordfill 2d use only 64, todo: tune if 3d network needs more
       num_layers: 5
       num_outs: 1 # output intensity only
-      test_batch_size: 8192  # point-level batch size for inference, need to tune
     Ema_update:
       use_ema: false # not used and supported in this version
       ema_decay: 0.999 # not used and supported in this version
@@ -242,8 +242,8 @@ model:
 
 trainer:
   fast_dev_run: true
-  eval_epoch: 200  # sample more frequently but total validation is done less frequently
-#  eval_period: 5000
+#  eval_epoch: 200  # sample more frequently but total validation is done less frequently
+  eval_period: 1
   logging_every: 100
   total_step: 100000
   train_precision: 32 # todo: 16-fixed in the future
@@ -253,7 +253,7 @@ trainer:
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
-  gpus: [2,]
+  gpus: [4,]
   torch_float32_mul_precision: medium
 
 
