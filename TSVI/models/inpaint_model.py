@@ -1,4 +1,5 @@
 import os
+import copy
 import pytorch_lightning as pl
 import torch
 
@@ -43,6 +44,7 @@ class Inpaint3DModel(pl.LightningModule):
         self.automatic_optimization = False  # enable manual optimization in pytorch_lightning for GAN training
         self.mae = model_dict["mae"]
         self.G = model_dict["generator"]
+        self.G_ema = None
         self.D = model_dict["discriminator"]
         self.config = config["model"]
         self.mae_config = self.config["PretrainedMAE3D"]
@@ -71,7 +73,6 @@ class Inpaint3DModel(pl.LightningModule):
         # pcp loss
         if self.loss_config.get("pcp", {"weight": 0})['weight'] > 0:
             pcp_loss_config = self.loss_config['pcp'].copy()
-            pcp_loss_config.pop("choose_slice_ratio")
             self.loss_pcp = ResNetPL(**pcp_loss_config).to(self.device)
         else:
             self.loss_pcp = None
@@ -79,6 +80,8 @@ class Inpaint3DModel(pl.LightningModule):
 
         self.g_opt_state = None
         self.d_opt_state = None
+
+        self.ema_config = self.config['Options']['ema']
 
     @staticmethod
     def add_info_in_batch(batch):
@@ -150,7 +153,7 @@ class Inpaint3DModel(pl.LightningModule):
 
         # perceptual loss
         if self.loss_pcp is not None:
-            pcp_loss = self.loss_pcp.forward_slices_list(sampled_gen_img_list, sampled_image_list, choose_slice_ratio=self.loss_config['pcp']['choose_slice_ratio'])
+            pcp_loss = self.loss_pcp.forward_slices_list(sampled_gen_img_list, sampled_image_list)
             loss_G_all += pcp_loss
             loss_dict['pcp'] = pcp_loss
 
@@ -195,10 +198,6 @@ class Inpaint3DModel(pl.LightningModule):
         return loss_D_all, loss_dict
 
 
-    def ema_update(self):
-        # update only the down-sampler in the encoder
-        # todo: to be implemented
-        pass
 
     @staticmethod
     def combine_g_d_loss_dict(loss_dict_g, loss_dict_d):
@@ -268,23 +267,43 @@ class Inpaint3DModel(pl.LightningModule):
         items['size'] = self.img_size
         return items
 
+    def reset_ema(self):
+        self.G_ema = copy.deepcopy(self.G)
+
+    def ema_update(self):
+        if self.ema_config['use_ema']:
+        #     # Update ema.
+            with torch.no_grad():
+                for p_ema, p in zip(self.G_ema.parameters(), self.G.parameters()):
+                    p_ema.copy_(p.lerp(p_ema, self.ema_config['ema_beta']))
+                for b_ema, b in zip(self.G_ema.buffers(), self.G.buffers()):
+                    b_ema.copy_(b)
+                if self.ema_config['ema_update']:
+                    if 'encoder' in self.ema_config['ema_range']:
+                        # copy the encoder part of the generator from G_ema to G
+                        for p_ema, p in zip(self.G_ema.encoder.parameters(), self.G.encoder.parameters()):
+                            p.copy_(p_ema)
+                        for b_ema, b in zip(self.G_ema.encoder.buffers(), self.G.encoder.buffers()):
+                            b.copy_(b_ema)
+                    if 'mlp_decoder' in self.ema_config['ema_range']:
+                        # copy the decoder part of the generator from G_ema to G
+                        for p_ema, p in zip(self.G_ema.mlp_decoder.parameters(), self.G.mlp_decoder.parameters()):
+                            p.copy_(p_ema)
+                        for b_ema, b in zip(self.G_ema.mlp_decoder.buffers(), self.G.mlp_decoder.buffers()):
+                            b.copy_(b_ema)
+
 
     def training_step_end(self, batch_parts_outputs):
         # todo: implement the eam in the future
-        # if self.use_ema:
-        #     # Update ema.
-        #     with torch.no_grad():
-        #         for p_ema, p in zip(self.G_ema.parameters(), self.G.parameters()):
-        #             p_ema.copy_(p.lerp(p_ema, self.config['ema_beta']))
-        #         for b_ema, b in zip(self.G_ema.buffers(), self.G.buffers()):
-        #             b_ema.copy_(b)
+
+        self.ema_update()
 
         full_loss = (batch_parts_outputs['loss'].mean()
                      if torch.is_tensor(batch_parts_outputs['loss'])  # loss is not tensor when no discriminator used
                      else torch.tensor(batch_parts_outputs['loss']).float().requires_grad_(True))
         log_info = {k: v.mean() for k, v in batch_parts_outputs['log_info'].items()}
         self.log_dict(log_info, on_step=True, on_epoch=False)   # log the loss info
-        # todo: check if this logging method is compatiable with the latest pytorch_lightning!
+        # todo: check if this logging method is compatible with the latest pytorch_lightning!
 
         # show learning rate
         sche = self.trainer.lr_schedulers

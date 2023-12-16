@@ -37,6 +37,8 @@ def main(args, config):
     inpaint_3d_data = Inpaint3DDataModule(config["datamodule"])
 
     model = Inpaint3DModel(tsvi_networks, config, 'ckpts/' + args.exp_name)
+    if model.ema_config["use_ema"]:
+        model.reset_ema()
     num_sanity_val_steps = 0 if config['trainer']['fast_dev_run'] else 5
 
     train_precision = config['trainer'].get('train_precision', 32)
@@ -47,8 +49,8 @@ def main(args, config):
                       devices=config['env']['gpus'],
                       log_every_n_steps=config['trainer']['logging_every'],
                       num_sanity_val_steps=num_sanity_val_steps,  # set val test before the training
-                      val_check_interval=config['trainer']['eval_period'],
-                      # check_val_every_n_epoch=config['trainer']['eval_epoch'],
+                      # val_check_interval=config['trainer']['eval_period'],
+                      check_val_every_n_epoch=config['trainer']['eval_epoch'],
                       benchmark=True,
                       accelerator='cuda',  # if args.num_gpus > 1 else None,
                       detect_anomaly=args.debug,
