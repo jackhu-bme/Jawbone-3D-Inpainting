@@ -1,10 +1,10 @@
 datamodule:
     train:
         batch_size: 1
-        num_workers: 1
+        num_workers: 2
     val:
         batch_size: 1
-        num_workers: 1
+        num_workers: 4
     test:
         batch_size: 4
         num_workers: 4
@@ -36,7 +36,7 @@ datamodule:
                         k: 32  # same as the patch size
                     RandFlipd:
                         prob: 0.5
-                        spatial_axis: 1  #todo: check the flip axis, whether is left-right flip
+                        spatial_axis: 2  #todo: check the flip axis, whether is left-right flip
                     RandRotated:
                         range_x: 10 # todo: check the axis, check whether the range number is degree number
                         range_y: 30
@@ -120,8 +120,8 @@ datamodule:
 
 model:
   PretrainedMAE3D:
-    pretrained_path: none # todo after debugging
-    debug_without_mae: true # just for debugging
+    pretrained_path: ./MAE3d/pretrained_weights/reimplement_combined_demo/checkpoint_0179.pth.tar
+    debug_without_mae: false
     mae_feature_type: single # single, multi, none
     # todo: check the following options and whether they are needed
     roi_x: 480
@@ -177,7 +177,7 @@ model:
           PointAggregation: Interpolation # todo: support other aggregation methods, like concat the feature and distance
     MLPDecoder:
       type: SimpleMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
-      in_channels: 1143 # 24 + 48 + 96 + 192 + 384 (multi-scale encoded) + 12 * 6(sin, cos) + 3(xyz) + 324(mae)
+      in_channels: 1203 # 24 + 48 + 96 + 192 + 384 (multi-scale encoded) + 12 * 6(sin, cos) + 3(xyz) + 384(mae)
       activation_type: ReLU
       out_activation_type: Sigmoid
       norm_type: BatchNorm
@@ -201,15 +201,17 @@ model:
       weight_known: 1.0
     pcp:
       choose_slice_ratio: 0.2
+      choose_slice_low_limit: 2
+      # for 3d patch, we have 64 slices , with a low choosing ratio, still have enough slices to choose; but for 2d slice, we only have 2 slice, so we need a lower limit bound
       weights_path: './'
       weight: 0.2
     fm:
-      use_fm: True
+      use_fm: False
       weight: 1.0
     adv:
       use_adv: True
       type: softplus # todo: support more type, like lsgan
-      weight: 1.0
+      weight: 0.0
       gp_coef: 0.001
       mask_as_fake_target: true # false for single D logits
       allow_scale_mask: true
@@ -242,9 +244,9 @@ model:
 
 trainer:
   fast_dev_run: true
-#  eval_epoch: 200  # sample more frequently but total validation is done less frequently
-  eval_period: 1
-  logging_every: 100
+  eval_epoch: 200  # sample more frequently but total validation is done less frequently
+#  eval_period: 1
+  logging_every: 10
   total_step: 100000
   train_precision: 32 # todo: 16-fixed in the future
 
