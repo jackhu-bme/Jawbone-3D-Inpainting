@@ -6,6 +6,8 @@ import torch
 import torch.nn.functional as F
 from torch.optim.lr_scheduler import LambdaLR
 
+from itertools import chain
+
 
 from ..networks.losses import (generator_loss, feature_matching_loss, discriminator_real_loss,
                                discriminator_fake_loss)
@@ -160,8 +162,7 @@ class Inpaint3DModel(pl.LightningModule):
         # feature matching
         if self.loss_config['fm']['weight'] > 0:
             _, real_feats_list = self.D(sampled_image_list, input_type=sampler_dict["type"], coords = sampled_coord_embeddings)
-            fm_loss = feature_matching_loss(gen_feats_list, real_feats_list, multi_view_mask_list) * self.loss_config['fm'][
-                'weight']   # todo: remove the use of mask in feature matching loss implementation
+            fm_loss = feature_matching_loss(gen_feats_list, real_feats_list, multi_view_mask_list, configs=self.loss_config['fm'])
             loss_G_all += fm_loss
             loss_dict['fm'] = fm_loss
 
@@ -187,7 +188,7 @@ class Inpaint3DModel(pl.LightningModule):
         gen_logits_list, _ = self.D.forward([sampled_gen_img.detach() for sampled_gen_img in self.sampled_gen_img_list], input_type=self.sampler_dict["type"], coords=self.sampled_coord_embeddings)
         dis_real_loss, grad_penalty = discriminator_real_loss(real_batch_list=self.sampled_image_list,
                                                               discr_real_pred_list=real_logits_list,
-                                                              gp_coef=self.adv_loss_config['gp_coef'], do_GP=do_GP)
+                                                              gp_coef=self.adv_loss_config['gp_coef'], do_GP=do_GP, configs=self.adv_loss_config)
         dis_fake_loss = discriminator_fake_loss(discr_fake_pred_list=gen_logits_list, mask_list=self.multi_view_mask_list, configs=self.adv_loss_config)
         loss_dict = {'d_real': dis_real_loss, 'd_fake': dis_fake_loss}
         if do_GP:
@@ -237,6 +238,7 @@ class Inpaint3DModel(pl.LightningModule):
 
         g_opt.zero_grad()
         self.manual_backward(loss_g)
+        g_opt.step()
         g_sch.step()
         ##########################
         # Optimize Discriminator #
@@ -250,11 +252,13 @@ class Inpaint3DModel(pl.LightningModule):
         # my guess: when config the optimizer, the parameter is given, self.manual_backward, only the d can be optimized when calculating the loss_d
         d_opt.zero_grad()
         self.manual_backward(loss_d)
+        d_opt.step()
         d_sch.step()
 
         loss_dict = self.combine_g_d_loss_dict(loss_dict_g, loss_dict_d)
         # todo: combine the loss info to log in G and D
-        self.log_dict(add_prefix_to_keys(loss_dict, 'train/'))
+        train_loss_dict = add_prefix_to_keys(loss_dict, 'train/')
+        self.log_dict(train_loss_dict)
 
     def get_progress_bar_dict(self):
         # don't show the version number and show the lr of g and d
@@ -271,46 +275,26 @@ class Inpaint3DModel(pl.LightningModule):
         self.G_ema = copy.deepcopy(self.G)
 
     def ema_update(self):
-        if self.ema_config['use_ema']:
-        #     # Update ema.
-            with torch.no_grad():
-                for p_ema, p in zip(self.G_ema.parameters(), self.G.parameters()):
-                    p_ema.copy_(p.lerp(p_ema, self.ema_config['ema_beta']))
-                for b_ema, b in zip(self.G_ema.buffers(), self.G.buffers()):
-                    b_ema.copy_(b)
-                if self.ema_config['ema_update']:
-                    if 'encoder' in self.ema_config['ema_range']:
-                        # copy the encoder part of the generator from G_ema to G
-                        for p_ema, p in zip(self.G_ema.encoder.parameters(), self.G.encoder.parameters()):
-                            p.copy_(p_ema)
-                        for b_ema, b in zip(self.G_ema.encoder.buffers(), self.G.encoder.buffers()):
-                            b.copy_(b_ema)
-                    if 'mlp_decoder' in self.ema_config['ema_range']:
-                        # copy the decoder part of the generator from G_ema to G
-                        for p_ema, p in zip(self.G_ema.mlp_decoder.parameters(), self.G.mlp_decoder.parameters()):
-                            p.copy_(p_ema)
-                        for b_ema, b in zip(self.G_ema.mlp_decoder.buffers(), self.G.mlp_decoder.buffers()):
-                            b.copy_(b_ema)
+        with torch.no_grad():
+            for p_ema, p in zip(self.G_ema.encoder.parameters(), self.G.encoder.parameters()):
+                p_ema.copy_(p.lerp(p_ema, self.ema_config['ema_beta']))
+            for p_ema, p in zip(self.G_ema.mlp_decoder.parameters(), self.G.mlp_decoder.parameters()):
+                p_ema.copy_(p.lerp(p_ema, self.ema_config['ema_beta']))
+            if self.ema_config['ema_update']:
+                if 'encoder' in self.ema_config['ema_range']:
+                    # copy the encoder part of the generator from G_ema to G
+                    for p_ema, p in zip(self.G_ema.encoder.parameters(), self.G.encoder.parameters()):
+                        p.copy_(p_ema)
+                if 'mlp_decoder' in self.ema_config['ema_range']:
+                    # copy the decoder part of the generator from G_ema to G
+                    for p_ema, p in zip(self.G_ema.mlp_decoder.parameters(), self.G.mlp_decoder.parameters()):
+                        p.copy_(p_ema)
 
 
-    def training_step_end(self, batch_parts_outputs):
+    def on_train_batch_end(self, outputs, batch, batch_idx):
         # todo: implement the eam in the future
-
-        self.ema_update()
-
-        full_loss = (batch_parts_outputs['loss'].mean()
-                     if torch.is_tensor(batch_parts_outputs['loss'])  # loss is not tensor when no discriminator used
-                     else torch.tensor(batch_parts_outputs['loss']).float().requires_grad_(True))
-        log_info = {k: v.mean() for k, v in batch_parts_outputs['log_info'].items()}
-        self.log_dict(log_info, on_step=True, on_epoch=False)   # log the loss info
-        # todo: check if this logging method is compatible with the latest pytorch_lightning!
-
-        # show learning rate
-        sche = self.trainer.lr_schedulers
-        self.g_lr = sche[0]['scheduler'].get_lr()[0]    # obtain the learning rate for progess bar to show
-        self.d_lr = sche[1]['scheduler'].get_lr()[0]
-
-        return full_loss
+        if self.ema_config['use_ema']:
+            self.ema_update()
 
 
     def post_process(self, out: torch.Tensor):
@@ -384,13 +368,14 @@ class Inpaint3DModel(pl.LightningModule):
 
     def configure_optimizers(self):
         opt_args = self.config['Optimizer']
-        g_optimizer = torch.optim.Adam(self.G.parameters(), lr=opt_args['g_opt']['lr'],
+        # g_optimizer = torch.optim.Adam(chain(self.G.encoder.parameters(), self.G.mlp_decoder.parameters()), lr=opt_args['g_opt']['lr'],
+        g_optimizer = torch.optim.Adam(chain(self.G.parameters()), lr=opt_args['g_opt']['lr'],
                                        betas=(opt_args['g_opt']['beta1'], opt_args['g_opt']['beta2']), eps=1e-8)
         d_optimizer = torch.optim.Adam(self.D.parameters(), lr=opt_args['d_opt']['lr'],
                                        betas=(opt_args['d_opt']['beta1'], opt_args['d_opt']['beta2']), eps=1e-8)
         # load pre-trained opt params
         if self.g_opt_state is not None:
-            g_optimizer.load_state_dict(self.g_opt_state)
+            g_optimizer.load_state_dict(self.g_opt_state)   # todo: check if g_opt_state is updated in training, for preparation of resuming training
 
         if self.d_opt_state is not None:
             d_optimizer.load_state_dict(self.d_opt_state)

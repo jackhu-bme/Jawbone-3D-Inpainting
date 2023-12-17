@@ -83,44 +83,9 @@ datamodule:
                   DivisiblePadd:
                       k: 32  # same as the patch size
 
-#roi_x: 480
-#roi_y: 320
-#roi_z: 320
-#RandFlipd_prob: 0.0
-#RandRotate90d_prob: 0.0
-#RandScaleIntensityd_prob: 0.0
-#RandShiftIntensityd_prob: 0.0
-#
-## trainer
-#trainer_name: MAE3DTrainer
-#batch_size: 8
-#vis_batch_size: 1
-#start_epoch: 0
-#warmup_epochs: 10
-#epochs: 800
-#workers: 2
-#resume:
-#
-## model
-#patchembed: 'PatchEmbed3D'
-#pos_embed_type: 'sincos'
-#mask_ratio: 0.75
-#patch_size: 32
-#in_chans: 1
-#encoder_embed_dim: 768
-#encoder_depth: 12
-#encoder_num_heads: 12
-#decoder_embed_dim: 384
-#decoder_depth: 8
-#decoder_num_heads: 12
-#mask_decoder: true
-
-
-
-
 model:
   PretrainedMAE3D:
-    pretrained_path: ./MAE3d/pretrained_weights/reimplement_combined_demo/checkpoint_0179.pth.tar
+    pretrained_path: ./MAE3d/pretrained_weights/strong_aug_tmp/checkpoint_0399.pth.tar
     debug_without_mae: false
     mae_feature_type: single # single, multi, none
     # todo: check the following options and whether they are needed
@@ -165,6 +130,7 @@ model:
       DownSampling:
         type: Conv3D # "ResConv3D" will be supported in the future
         norm_type: SpectralNorm3D # todo: compare with BatchNorm3D
+#        norm_type: BatchNorm3D # todo: compare with BatchNorm3D
         in_channels: 1
         out_channels_final: 384
         num_blocks: 5
@@ -185,8 +151,8 @@ model:
       num_layers: 5
       num_outs: 1 # output intensity only
     Ema_update:
-      use_ema: false # not used and supported in this version
-      ema_decay: 0.999 # not used and supported in this version
+      use_ema: true # not used and supported in this version
+      ema_decay: 0.95 # not used and supported in this version
   Discriminator:
     type: NLayerDisWith3DSupport  # support both 2d image slice and 3d image patch
     in_channels: 76 # intensity(1) + coord embedding(3 * 12* 2 + 3) todo: check if the coord embedding will be needed in the future
@@ -204,10 +170,10 @@ model:
       choose_slice_low_limit: 2
       # for 3d patch, we have 64 slices , with a low choosing ratio, still have enough slices to choose; but for 2d slice, we only have 2 slice, so we need a lower limit bound
       weights_path: './'
-      weight: 0.2
+      weight: 0.0
     fm:
       use_fm: False
-      weight: 1.0
+      weight: 0.0
     adv:
       use_adv: True
       type: softplus # todo: support more type, like lsgan
@@ -222,15 +188,15 @@ model:
     Options:
       D_reg_interval: 1
   Optimizer:
-    warmup_steps: 500
+    warmup_steps: 0
     decay_steps: [ 60000, 70000, 80000 ]
     decay_rate: 0.5
     g_opt:
-      lr: 1.0e-3
+      lr: 1.0e-1
       beta1: 0.9
       beta2: 0.999
     d_opt:
-      lr: 1.0e-4
+      lr: 1.0e-5
       beta1: 0.9
       beta2: 0.999
   Options:
@@ -261,7 +227,7 @@ trainer:
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
-  gpus: [4,]
+  gpus: [0,]
   torch_float32_mul_precision: medium
 
 

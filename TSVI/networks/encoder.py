@@ -1,3 +1,5 @@
+from typing import Iterator
+
 import torch.nn as nn
 import torch.nn.functional as F
 import torch
@@ -65,7 +67,7 @@ class ConvDownSample(nn.Module):
 
     @staticmethod
     def create_norm_layer(norm_type, out_channels):
-        if norm_type == "BatchNorm3d":
+        if norm_type == "BatchNorm3D":
             return nn.BatchNorm3d(out_channels)
         elif norm_type == "SpectralNorm3D":
             return nn.Identity() # this will enable the spectral norm in the Conv class, here just need to add Identity
@@ -146,9 +148,6 @@ def create_bottle_neck(config):
         return SimpleConcatBottleNeck(config)
     else:
         raise NotImplementedError
-
-
-
 
 class TSVI3DEncoder(nn.Module):
     def __init__(self, config):

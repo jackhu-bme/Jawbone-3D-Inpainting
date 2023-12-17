@@ -90,13 +90,13 @@ class SliceSampler(nn.Module):
         B, C, h, w, d = feats.shape
         H, W, D = size    # image shape
         assert H % h == 0 and W % w == 0 and D % d == 0, f"image shape {size} should be divisible by the feats shape {feats.shape}"
-        r_h, r_w, r_d = H // h, W // w, D // d
         axial_indexes, coronal_indexes, sagittal_indexes = sampler_dict["axial_indexes"], sampler_dict["coronal_indexes"], sampler_dict["sagittal_indexes"]
 
         all_coords = torch.stack(torch.meshgrid([torch.arange(H), torch.arange(W), torch.arange(D)]), dim=-1)  # use cpu to avoid gpu memory overflow
         all_coords = all_coords.view(1, H, W, D, 3).expand(B, H, W, D, 3)  # [B, H, W, D, 3], generate the coords for each element in the batch
 
-        rescaled_coords = all_coords / torch.tensor([r_h, r_w, r_d], dtype=torch.float32, device=all_coords.device)  # [B, H, W, D, 3] # todo: check the broadcasting process
+        rescaled_coords = -1 + all_coords / torch.tensor([H, W, D], dtype=torch.float32, device=all_coords.device)  # [B, H, W, D, 3]
+        # the coordinates are rescaled to [-1, 1], the same as the sampled coords, as this is needed in the grid_sample function
 
         # sample the coords according to the indexes, use the channel dim as the dim to place x, y, z temporarily
         rescaled_coords = torch.einsum("b h w d c->b c h w d", rescaled_coords)  # [B, C(3), H, W, D]
@@ -285,7 +285,6 @@ class Patch3DSampler(nn.Module):
         B, C, h, w, d = feats.shape
         H, W, D = size  # image shape
         assert H % h == 0 and W % w == 0 and D % d == 0, f"image shape {size} should be divisible by the feats shape {feats.shape}"
-        r_h, r_w, r_d = H // h, W // w, D // d
 
         start_index = sampler_dict["start_index"]
         patch_size = sampler_dict["patch_size"]
@@ -295,7 +294,7 @@ class Patch3DSampler(nn.Module):
         all_coords = all_coords.view(1, H, W, D, 3).expand(B, H, W, D, 3)  # [B, H, W, D, 3]
 
         # generate the re-scaled coordinates of the patches
-        rescaled_coords = all_coords / torch.tensor([r_h, r_w, r_d], dtype=torch.float32, device=all_coords.device)  # [B, H, W, D, 3]
+        rescaled_coords = -1 + all_coords / torch.tensor([H, W, D], dtype=torch.float32, device=all_coords.device)  # [B, H, W, D, 3]
 
         # sample the coords according to the indexes, use the channel dim as the dim to place x, y, z temporarily
         rescaled_coords = torch.einsum("b h w d c->b c h w d", rescaled_coords)  # [B, C(3), H, W, D]
