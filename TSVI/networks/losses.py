@@ -52,7 +52,7 @@ def generator_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=None, con
 
 
 # todo: finish this function, change into list version and add mask, use interpolation
-def feature_matching_loss(fake_features_list, target_features_list, mask_list=None):
+def feature_matching_loss(fake_features_list, target_features_list, mask_list=None, configs=None):
     def feature_matching_loss_single(fake_features, target_features, mask=None):
         if mask is None:
             res = torch.stack([F.mse_loss(fake_feat, target_feat)
@@ -77,6 +77,7 @@ def feature_matching_loss(fake_features_list, target_features_list, mask_list=No
         for fake_features, target_features in zip(fake_features_list, target_features_list):
             loss_single = feature_matching_loss_single(fake_features, target_features)
             loss_total += loss_single
+    loss_total *= configs['weight']
     return loss_total
 
 
@@ -91,7 +92,7 @@ def make_r1_gp(discr_real_pred, real_batch):
 
     return grad_penalty
 
-def discriminator_real_loss(real_batch_list, discr_real_pred_list, gp_coef, do_GP=True):
+def discriminator_real_loss(real_batch_list, discr_real_pred_list, gp_coef, do_GP=True, configs=None):
     def discriminator_real_loss_single(real_batch, discr_real_pred, gp_coef, do_GP=True):
         real_loss = F.softplus(-discr_real_pred).mean()
         if do_GP:
@@ -103,8 +104,8 @@ def discriminator_real_loss(real_batch_list, discr_real_pred_list, gp_coef, do_G
     grad_penalty_total = 0.
     for real_batch, discr_real_pred in zip(real_batch_list, discr_real_pred_list):
         real_loss, grad_penalty = discriminator_real_loss_single(real_batch, discr_real_pred, gp_coef, do_GP)
-        loss_total += real_loss
-        grad_penalty_total += grad_penalty
+        loss_total += real_loss * configs['weight']
+        grad_penalty_total += grad_penalty * configs['weight']  # the total weight for gp: gp_coef * weight actually!
     return loss_total, grad_penalty_total
 
 
