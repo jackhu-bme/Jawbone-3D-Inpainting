@@ -148,9 +148,9 @@ class Inpaint3DModel(pl.LightningModule):
         _, sampled_gen_img_list, sampled_image_list, sampled_mask_list, sampler_dict, sampled_coord_embeddings = self.run_G(items)
         mask_voxel_num = torch.tensor([mask.sum() for mask in sampled_mask_list]).sum()
         img_voxel_num = torch.tensor([mask.numel() for mask in sampled_mask_list]).sum()
-        log_dict_g['mask_voxel_num'] = mask_voxel_num.float()
-        log_dict_g['img_voxel_num'] = img_voxel_num.float()
-        log_dict_g['mask_ratio'] = (mask_voxel_num / img_voxel_num).float()
+        log_dict_g['mask_voxel_num'] = mask_voxel_num.float().to(self.device)
+        log_dict_g['img_voxel_num'] = img_voxel_num.float().to(self.device)
+        log_dict_g['mask_ratio'] = (mask_voxel_num / img_voxel_num).float().to(self.device)
         multi_view_mask_list = self.permute_multi_view(sampled_mask_list)
         # sampled image/mask has shape: (B * slice_dim, C, h_0, w_0) * 3; h0, w0 is the original slice/patch size of the image except for the "slice_dim"
         self.sampled_gen_img_list = sampled_gen_img_list    # this way of storing gen image is ugly, todo: find a better way
@@ -240,7 +240,7 @@ class Inpaint3DModel(pl.LightningModule):
         return batch
 
 
-    def _sample(self, batch, ratio_tuple=(0.3, 0.4, 0.5, 0.6, 0.7), sub_sample_size=1):
+    def _sample(self, batch, ratio_tuple=(0.4, 0.6), sub_sample_size=1):
         """
         sample intermediate training results for visualization, use slice sampler as default
         :param batch: training batches
@@ -251,8 +251,8 @@ class Inpaint3DModel(pl.LightningModule):
         if sub_sample_size != B:
             ori_batch = copy.deepcopy(batch)
             batch = self.sub_sample(ori_batch, sub_sample_size=sub_sample_size)
-            batch = self.add_info_in_batch(batch)
             B = sub_sample_size
+        batch = self.add_info_in_batch(batch)
         # create sampler dict
         batch_shape = (B, C, H, W, D)
         axial_indexes = [int(H * ratio) - 1 for ratio in ratio_tuple]
@@ -371,6 +371,17 @@ class Inpaint3DModel(pl.LightningModule):
         loss_dict = self.combine_g_d_loss_dict(loss_dict_g, loss_dict_d, log_dict_g, log_dict_d)
         train_loss_dict = add_prefix_to_keys(loss_dict, 'train/')
         self.log_dict(train_loss_dict, sync_dist=True)
+
+    # def on_after_backward(self):
+    #     for name, p in self.named_parameters():
+    #         if p.grad is not None:
+    #             print(f"train {name}")
+    #         else:
+    #             # pass
+    #             print(name)
+    #     print("after backward")
+    #     exit()
+
 
     def get_progress_bar_dict(self):
         # don't show the version number and show the lr of g and d

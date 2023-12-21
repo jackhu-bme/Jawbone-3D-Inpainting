@@ -53,7 +53,8 @@ def main(args, config):
                       benchmark=True,
                       accelerator='cuda',  # if args.num_gpus > 1 else None,
                       detect_anomaly=args.debug,
-                      precision=train_precision)
+                      precision=train_precision,
+                      strategy="ddp_find_unused_parameters_true")
 
     torch.set_float32_matmul_precision(config["env"]["torch_float32_mul_precision"])
 
