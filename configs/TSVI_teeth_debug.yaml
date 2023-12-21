@@ -1,6 +1,6 @@
 datamodule:
     train:
-        batch_size: 1
+        batch_size: 2
         num_workers: 2
     val:
         batch_size: 1
@@ -85,7 +85,7 @@ datamodule:
 
 model:
   PretrainedMAE3D:
-    pretrained_path: ./MAE3d/pretrained_weights/strong_aug_tmp/checkpoint_0399.pth.tar
+    pretrained_path: ./MAE3d/pretrained_weights/strong_aug/checkpoint_0799.pth.tar
     debug_without_mae: false
     mae_feature_type: single # single, multi, none
     # todo: check the following options and whether they are needed
@@ -121,7 +121,7 @@ model:
         Prob_list: [ 0.5, 0.5 ]
       testing:
         type: SliceSampler
-        test_batch_size: 3 # tune according to the gpu memory
+        test_batch_size: 24 # tune according to the gpu memory
     CoordEmbedder:
       type: FourierEmbedder
       max_freq_log2: 11
@@ -170,7 +170,7 @@ model:
       choose_slice_low_limit: 2
       # for 3d patch, we have 64 slices , with a low choosing ratio, still have enough slices to choose; but for 2d slice, we only have 2 slice, so we need a lower limit bound
       weights_path: './'
-      weight: 0.0
+      weight: 1.0
     fm:
       use_fm: False
       weight: 0.0
@@ -192,11 +192,11 @@ model:
     decay_steps: [ 60000, 70000, 80000 ]
     decay_rate: 0.5
     g_opt:
-      lr: 1.0e-1
+      lr: 1.0e-3
       beta1: 0.9
       beta2: 0.999
     d_opt:
-      lr: 1.0e-5
+      lr: 1.0e-4
       beta1: 0.9
       beta2: 0.999
   Options:
@@ -205,6 +205,8 @@ model:
       ema_update: true  # update back the G using ema
       ema_beta: 0.999
       ema_range: ['encoder']  # update encoder only
+    # default use the slice sampler, sample slices from each view to show the inpainting results
+    sample_period: 100
   ValOptions:
     post_process:
       a_min: -400.0
@@ -216,9 +218,9 @@ model:
 
 trainer:
   fast_dev_run: true
-  eval_epoch: 200  # sample more frequently but total validation is done less frequently
-#  eval_period: 1
-  logging_every: 10
+  eval_epoch: 200
+  ckpt_epoch: 10
+  logging_every: 1
   total_step: 100000
   train_precision: 32 # todo: 16-fixed in the future
 
@@ -227,7 +229,6 @@ trainer:
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
-  gpus: [0,]
+  gpus: [4,]
   torch_float32_mul_precision: medium
-
 

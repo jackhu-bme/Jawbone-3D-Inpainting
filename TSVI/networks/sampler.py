@@ -16,7 +16,7 @@ class SliceSampler(nn.Module):
         self.config = config
         # n_layers_each_view: [ 3, 3, 3 ] for each corresponding dim, [H, W, D]
         # self.n_layers_each_view = config["n_layers_each_view"]
-        self.n_layers_each_view = config.get("n_layers_each_view", None)    # for training
+        self.n_layers_each_view = config.get("n_layers_each_view", None)    # for training or sampling (while training)
         self.test_batch_size = config.get("test_batch_size", None)  # for testing
         assert self.n_layers_each_view is not None or self.test_batch_size is not None, "n_layers_each_view or test_batch_size should be specified in the config"
 
@@ -128,7 +128,7 @@ class SliceSampler(nn.Module):
                                         random_coronal_indexes.view(B, 1, 1, self.n_layers_each_view[1], 1).expand(B, C, H, self.n_layers_each_view[1], D))
         sagittal_slice_tensor = torch.gather(feats, 4,
                                             random_sagittal_indexes.view(B, 1, 1, 1, self.n_layers_each_view[2]).expand(B, C, H, W, self.n_layers_each_view[2]))
-        # when reshape, put the channel dim in the last
+        # when reshaped, put the channel dim in the last
         if reshape:
             axial_slice_tensor = axial_slice_tensor.permute((0, 2, 3, 4, 1)).contiguous()
             coronal_slice_tensor = coronal_slice_tensor.permute((0, 2, 3, 4, 1)).contiguous()
