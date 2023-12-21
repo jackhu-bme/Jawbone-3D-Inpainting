@@ -14,9 +14,15 @@ from itertools import chain
 from ..networks.losses import (generator_loss, feature_matching_loss, discriminator_real_loss,
                                discriminator_fake_loss)
 from ..networks.pcp import ResNetPL
+from ..networks.sampler import SliceSampler
 
+import warnings
 
-import nibabel as nib
+import wandb
+
+import torchvision
+
+import monai.data.nifti_saver as nifti_saver
 
 def add_prefix_to_keys(dct, prefix):
     return {prefix + k: v for k, v in dct.items()}
@@ -35,9 +41,8 @@ def get_lr_milestone_decay_with_warmup(optimizer, num_warmup_steps, milestone_st
 
     return LambdaLR(optimizer, lr_lambda, last_epoch)
 
-def add_suffix_to_name_list(name_list, suffix):
-    names = [name.split(".")[0] for name in name_list]
-    return [name + suffix + ".nii.gz" for name in names]
+def add_suffix_to_name(name, suffix):
+    return name.split(".")[0] + suffix + ".nii.gz"
 
 
 
@@ -54,6 +59,7 @@ class Inpaint3DModel(pl.LightningModule):
         self.mae_config = self.config["PretrainedMAE3D"]
         self.out_path = out_path
         self.sample_path = os.path.join(self.out_path, "samples")
+        self.sample_period = self.config["Options"]["sample_period"]
         self.eval_path = os.path.join(self.out_path, "validation")
         self.model_path = os.path.join(self.out_path, "models")
 
@@ -87,6 +93,8 @@ class Inpaint3DModel(pl.LightningModule):
 
         self.ema_config = self.config['Options']['ema']
 
+        self.saver = nifti_saver.NiftiSaver(output_dir=self.eval_path, output_postfix="", separate_folder=False)
+
     @staticmethod
     def add_info_in_batch(batch):
         """
@@ -106,8 +114,6 @@ class Inpaint3DModel(pl.LightningModule):
         """
         run the generator for the given batch
         :param items:
-        :param testing: if true, the sampler in the generator will sample all the features from the encoder
-        and use mlp decoder to generate the image of all possible regions
         :return:
         """
         # todo: check the sample progress
@@ -204,10 +210,7 @@ class Inpaint3DModel(pl.LightningModule):
             grad_penalty = grad_penalty * self.loss_config["Options"]["D_reg_interval"]
             loss_dict['gp'] = grad_penalty
         loss_D_all = dis_real_loss + dis_fake_loss + grad_penalty
-
-
         return loss_D_all, loss_dict, log_dict_d
-
 
 
     @staticmethod
@@ -222,6 +225,100 @@ class Inpaint3DModel(pl.LightningModule):
             combined_dict.update(log_dict_d)
         return combined_dict
 
+    @staticmethod
+    def sub_sample(batch, sub_sample_size):
+        data_key_list = ["image", "mask"]
+        info_key_list = ["image_meta_dict", "mask_meta_dict"]
+        for data_key in data_key_list:
+             batch[data_key] = batch[data_key][:sub_sample_size]
+        for info_key in info_key_list:
+            ori_info_dict = batch[info_key]
+            new_info_dict = {}
+            for key in ori_info_dict.keys():
+                new_info_dict[key] = ori_info_dict[key][:sub_sample_size]
+            batch[info_key] = new_info_dict
+        return batch
+
+
+    def _sample(self, batch, ratio_tuple=(0.3, 0.4, 0.5, 0.6, 0.7), sub_sample_size=1):
+        """
+        sample intermediate training results for visualization, use slice sampler as default
+        :param batch: training batches
+        :param ratio_tuple:
+        :return: sampled_index/shape[i] in each view, i = 2, 3, 4
+        """
+        B, C, H, W, D = batch["image"].shape
+        if sub_sample_size != B:
+            ori_batch = copy.deepcopy(batch)
+            batch = self.sub_sample(ori_batch, sub_sample_size=sub_sample_size)
+            batch = self.add_info_in_batch(batch)
+            B = sub_sample_size
+        # create sampler dict
+        batch_shape = (B, C, H, W, D)
+        axial_indexes = [int(H * ratio) - 1 for ratio in ratio_tuple]
+        coronal_indexes = [int(W * ratio) - 1 for ratio in ratio_tuple]
+        sagittal_indexes = [int(D * ratio) - 1 for ratio in ratio_tuple]
+        # repeat and turn into tensor with shape (B, len(ratio_tuple))
+        axial_indexes = torch.tensor(axial_indexes).repeat(B, 1)
+        coronal_indexes = torch.tensor(coronal_indexes).repeat(B, 1)
+        sagittal_indexes = torch.tensor(sagittal_indexes).repeat(B, 1)
+        sampler_config = {"n_layers_each_view": [len(ratio_tuple),] * 3, }
+        sampler = SliceSampler(sampler_config)
+        sampler_dict = {"sampler_obj": sampler, "type": "SliceSampler", "axial_indexes": axial_indexes,
+                        "coronal_indexes": coronal_indexes, "sagittal_indexes": sagittal_indexes, "batch_shape": batch_shape, "image_shape": batch_shape[2:]}
+        # forward
+        with torch.no_grad():
+            batch = self.mae.forward_batch_return_feature(batch, mae_feature_type=self.mae_config["mae_feature_type"], fake_forward=self.mae_config["debug_without_mae"])
+        self.G.eval()
+        out_list, sampler_dict, sampled_coord_embeddings = self.G.forward_sub_batch(batch, sampler_dict=sampler_dict)
+        sampler = sampler_dict["sampler_obj"]
+        sampled_image_list = sampler.sample_by_dict(batch['image'], sampler_dict)
+        sampled_mask_list = sampler.sample_by_dict(batch['mask'], sampler_dict)
+        masked_image_list = sampler.sample_by_dict(batch['masked_image'], sampler_dict)
+        combined_out_list = []
+        for out, sampled_image, sampled_mask in zip(out_list, sampled_image_list, sampled_mask_list):
+            combined_out = sampled_image * (1 - sampled_mask) + out * sampled_mask
+            combined_out_list.append(combined_out)
+
+        # visualization, wandb log the images
+        [image_list, masked_image_list, out_list, combined_out_list] = map(self.post_process_slices, [sampled_image_list, masked_image_list, out_list, combined_out_list])
+        axial_image_vis_dict, coronal_image_vis_dict, sagittal_image_vis_dict = self.visualize_inpaint_image(image_list, masked_image_list, out_list, combined_out_list)
+        for key in axial_image_vis_dict.keys():
+            self.logger.experiment.log({f"axial_{key}": [wandb.Image(axial_image_vis_dict[key], caption=f"axial_{key}")]}, step=self.global_step)
+            self.logger.experiment.log({f"coronal_{key}": [wandb.Image(coronal_image_vis_dict[key], caption=f"coronal_{key}")]}, step=self.global_step)
+            self.logger.experiment.log({f"sagittal_{key}": [wandb.Image(sagittal_image_vis_dict[key], caption=f"sagittal_{key}")]}, step=self.global_step)
+        self.G.train()
+
+
+    @staticmethod
+    def visualize_inpaint_image(image_list, masked_image_list, out_list, combined_out_list):
+        """
+
+        :param image_list: [axial_image_list, coronal_image_list, sagittal_image_list],
+        axial_image_list (N=B*n, C, W, D), coronal_image_list (N=B*n, C, H, D), sagittal_image_list (N=B*n, C, H, W)
+        :param masked_image_list:
+        :param out_list:
+        :param combined_out_list:
+        :return:
+        """
+        axial_vis_list = [image_list[0], masked_image_list[0], out_list[0], combined_out_list[0]]
+        coronal_vis_list = [image_list[1], masked_image_list[1], out_list[1], combined_out_list[1]]
+        sagittal_vis_list = [image_list[2], masked_image_list[2], out_list[2], combined_out_list[2]]
+        n_channels = axial_vis_list[0].shape[1]
+        if n_channels != 1:
+            warnings.warn(f"the number of channels in the image is {n_channels}, only the first channel is visualized")
+        axial_vis_img_dict, coronal_vis_img_dict, sagittal_vis_img_dict = {}, {}, {}
+        for i in range(n_channels):
+            axial_vis_img = torch.cat([axial_vis_list[j][:, i:i+1, :, :] for j in range(len(axial_vis_list))], dim=3)
+            axial_vis_img = torchvision.utils.make_grid(axial_vis_img, nrow=1, padding=0, pad_value=0)
+            axial_vis_img_dict[f"channel_{i}"] = axial_vis_img.permute(1, 2, 0).to('cpu', torch.uint8).numpy()
+            coronal_vis_img = torch.cat([coronal_vis_list[j][:, i:i+1, :, :] for j in range(len(coronal_vis_list))], dim=3)
+            coronal_vis_img = torchvision.utils.make_grid(coronal_vis_img, nrow=1, padding=0, pad_value=0)
+            coronal_vis_img_dict[f"channel_{i}"] = coronal_vis_img.permute(1, 2, 0).to('cpu', torch.uint8).numpy()
+            sagittal_vis_img = torch.cat([sagittal_vis_list[j][:, i:i+1, :, :] for j in range(len(sagittal_vis_list))], dim=3)
+            sagittal_vis_img = torchvision.utils.make_grid(sagittal_vis_img, nrow=1, padding=0, pad_value=0)
+            sagittal_vis_img_dict[f"channel_{i}"] = sagittal_vis_img.permute(1, 2, 0).to('cpu', torch.uint8).numpy()
+        return axial_vis_img_dict, coronal_vis_img_dict, sagittal_vis_img_dict
 
     def training_step(self, batch, batch_idx):
         """
@@ -232,10 +329,13 @@ class Inpaint3DModel(pl.LightningModule):
         :param batch_idx: id of batch
         :return:
         """
-        # todo: implement the validation sample for visualization in the future
-        # if self.global_step % self.sample_period == 0:
-        #     self._sample(batch)
+
+        # todo: implement the validation sample for visualization in the future, now only sample from training batch
+        if self.global_step % self.sample_period == 0:
+            self._sample(batch)
+
         batch = self.add_info_in_batch(batch)
+
         self.mae.eval()
         g_opt, d_opt = self.optimizers()
         g_sch, d_sch = self.lr_schedulers()
@@ -245,7 +345,6 @@ class Inpaint3DModel(pl.LightningModule):
         self.G.requires_grad_(True)
         self.D.requires_grad_(False)
         with torch.no_grad():
-            # todo: check this mae function, make sure the "masked_image" is used as input, not the "image"! avoid the data leaking!
             batch = self.mae.forward_batch_return_feature(batch, mae_feature_type=self.mae_config["mae_feature_type"], fake_forward=self.mae_config["debug_without_mae"])
             # the type can be single or multiple, and will be used in the generator according to its needed type
         loss_g, loss_dict_g, log_dict_g = self.train_G(batch)
@@ -271,7 +370,7 @@ class Inpaint3DModel(pl.LightningModule):
 
         loss_dict = self.combine_g_d_loss_dict(loss_dict_g, loss_dict_d, log_dict_g, log_dict_d)
         train_loss_dict = add_prefix_to_keys(loss_dict, 'train/')
-        self.log_dict(train_loss_dict)
+        self.log_dict(train_loss_dict, sync_dist=True)
 
     def get_progress_bar_dict(self):
         # don't show the version number and show the lr of g and d
@@ -310,39 +409,78 @@ class Inpaint3DModel(pl.LightningModule):
             self.ema_update()
 
 
-    def post_process(self, out: torch.Tensor):
-        out = out.detach().cpu().numpy()
-        # scale the intensity
-        a_min, a_max, b_min, b_max = self.config["ValOptions"]["post_process"]
-        out = (out - b_min) / (b_max - b_min) * (a_max - a_min) + a_min # this is the reverse operation, using same parameter in data transforms
-        out_single_list = [out[i] for i in range(out.shape[0])]
-        return out_single_list
-
     def save_batch(self, result_tuple, name_tuple):
-        for result_list, name_list in zip(result_tuple, name_tuple):
-            for result, name in zip(result_list, name_list):
-                save_path = os.path.join(self.eval_path, name)
-                # save each channel
-                # single channel img
-                if result.shape[0] == 1:
-                    nib.save(result, save_path)
-                # multi-channel img
-                elif result.shape[0] > 1:
-                    for i in range(result.shape[0]):
-                        sub_save_name = name.replace(".nii.gz", "") + f"_sub_{i}.nii.gz"
-                        sub_save_path = os.path.join(self.eval_path, sub_save_name)
-                        nib.save(result[i], sub_save_path)
+        for result, name in zip(result_tuple, name_tuple):
+            # save each channel
+            # single channel img
+            if result.shape[0] == 1:
+                result = result[0]
+                result.meta['filename_or_obj'] = result.meta['filename_or_obj'].replace('.nii.gz', f'{name}.nii.gz')
+                self.saver.save(result, meta_data=result.meta)
+                # nib.save(result[0], save_path)
+            # multi-channel img
+            elif result.shape[0] > 1:
+                raise NotImplementedError("multi-channel img save is not implemented yet!")
 
 
     def cal_metrics(self, batch):
+        ori_img = batch['image'].cuda()
+        gen_img = batch['outs'].cuda()
+        # cal these metrics: l1, pcp loss from each view
+        metrics_dict = {}
+        # l1 loss
+        l1_loss = F.l1_loss(gen_img, ori_img, reduction='mean')
+        metrics_dict['l1'] = l1_loss
+        # pcp loss when splitting on each dim
+        for dim in range(2, 5):
+            with torch.no_grad():
+                # todo: support iterative pcp loss in the future, this can use more ratio of data with a more precise pcp loss estimate
+                pcp_loss = self.loss_pcp.forward_slices(gen_img, ori_img, slice_dim=dim, force_ratio=0.2).item()
+                metrics_dict[f'pcp_{dim - 2}'] = pcp_loss
+        return metrics_dict
 
-        pass
 
+    def post_process(self, out: torch.Tensor, a_min, a_max, b_min, b_max, clip=True):
+        """
+        post-processing for 3d nii image, including intensity scaling and clipping
+        also borrowed use when processing the 2d slices
+        ATTENTION! the b_min and b_max are the CURRENT min and max of the image
+        the a_min, a_max are the min and max of the image after the data transform
+        :param out:
+        :param a_min: the min of the image after the data transform
+        :param a_max: the max of the image after the data transform
+        :param b_min: the min of the image before the data transform
+        :param b_max: the max of the image before the data transform
+        :param clip: if clip the image
+        :return:
+        """
+        out = out.detach().cpu()
+        # scale the intensity
+        out = (out - b_min) / (b_max - b_min) * (a_max - a_min) + a_min # this is the reverse operation, using same parameter in data transforms
+        if clip:
+            out = torch.clamp(out, a_min, a_max)
+        return out
 
-
+    def post_process_slices(self, slice_list, a_min=0., a_max=1., b_min=0, b_max=255):
+        """
+        post process for 2d slices, including intensity rescaling and clipping
+        :param slice_list:
+        :param a_min: the current min of the image
+        :param a_max: the current max of the image
+        :param b_min: the min of the image after the data transform
+        :param b_max: the max of the image after the data transform
+        :param slice_list:
+        :return:
+        """
+        slice_list = self.permute_multi_view(slice_list)
+        # note the use of function "post_process" here, the "a_min" and "a_max" parameters are the min and max of the image after the data transform, so looks like reversed!
+        slice_list = [self.post_process(view_slice, a_min=b_min, a_max=b_max, b_min=a_min, b_max=a_max, clip=True) for view_slice in slice_list]
+        return slice_list
 
     def validation_step(self, batch, batch_idx):
         batch = self.add_info_in_batch(batch)
+        assert batch["image"].shape[1] == 1, "currently only support single channel image"
+        assert batch["image"].shape[0] == 1, "currently only support single image in the batch when validation"
         self.mae.eval()
         self.G.eval()
         self.D.eval()
@@ -353,30 +491,36 @@ class Inpaint3DModel(pl.LightningModule):
             # the type can be single or multiple, and will be used in the generator according to its needed type
             outs = self.G.forward_test(batch)
             batch['outs'] = outs
+            metric_dict = self.cal_metrics(batch)
             # for saving the generated image, masked image and the original image
-            out_processed_list = self.post_process(outs)
-            ori_image_processed_list = self.post_process(batch['image'])
-            masked_image_processed_list = self.post_process(batch['image'] * (1 - batch['mask']))
-            batch_result_tuple = (out_processed_list, ori_image_processed_list, masked_image_processed_list)
-            name_list = batch['names']
-            batch_name_tuple = (add_suffix_to_name_list(name_list, "_gen"),
-                                  add_suffix_to_name_list(name_list, "_ori"),
-                                  add_suffix_to_name_list(name_list, "_masked"))
+            out_processed = self.post_process(outs, **self.config["ValOptions"]["post_process"])
+            ori_image_processed = self.post_process(batch['image'], **self.config["ValOptions"]["post_process"])
+            masked_image_processed = self.post_process(batch['image'] * (1 - batch['mask']), **self.config["ValOptions"]["post_process"])
+            result_tuple = (out_processed, ori_image_processed, masked_image_processed)
+            name_tuple = (f"_gen_step_{self.global_step}", f"_ori_step_{self.global_step}", f"_masked_step_{self.global_step}")
             # todo: calculate the metrics, currently only the l2 distance
             # todo: save folder add the prefix of training step currently
-            self.save_batch(batch_result_tuple, batch_name_tuple)
+            self.save_batch(result_tuple, name_tuple)
+            return metric_dict
 
 
     def on_validation_epoch_end(self):
         # combine the statistics of the validation results
+        # cal the mean of each metric
+        l1_loss_list = [self.validation_step_outputs[i]['l1'] for i in range(len(self.validation_step_outputs))]
+        l1_loss_mean = torch.stack(l1_loss_list).mean()
+        pcp_loss_0_list = [self.validation_step_outputs[i]['pcp_0'] for i in range(len(self.validation_step_outputs))]
+        pcp_loss_0_mean = torch.stack(pcp_loss_0_list).mean()
+        pcp_loss_1_list = [self.validation_step_outputs[i]['pcp_1'] for i in range(len(self.validation_step_outputs))]
+        pcp_loss_1_mean = torch.stack(pcp_loss_1_list).mean()
+        pcp_loss_2_list = [self.validation_step_outputs[i]['pcp_2'] for i in range(len(self.validation_step_outputs))]
+        pcp_loss_2_mean = torch.stack(pcp_loss_2_list).mean()
+        # log the metrics
+        self.log_dict({'val/l1': l1_loss_mean, 'val/pcp_0': pcp_loss_0_mean, 'val/pcp_1': pcp_loss_1_mean, 'val/pcp_2': pcp_loss_2_mean}, sync_dist=True)
 
         # make the networks into train mode after validation
         self.G.train()
         self.D.train()
-        pass
-
-    def _sample(self, batch):
-        pass
 
 
     def configure_optimizers(self):

@@ -49,7 +49,7 @@ class ResNetPL(nn.Module):
         # return as a tuple
         return tuple(new_order)
 
-    def forward_slices(self, pred_slices, target_slices, slice_dim=None, convert_channels=True):
+    def forward_slices(self, pred_slices, target_slices, slice_dim=None, convert_channels=True, force_ratio=None):
         # shape: (B, C, H, W, D) , suitable for both slice data and the volume data (which is seen as slices from 3 views)
         # slice_dim: the dimension to slice, 2 for H, 3 for W, 4 for D
         # permute the slice dim right after batch dim
@@ -64,9 +64,10 @@ class ResNetPL(nn.Module):
         pred_slices = pred_slices.reshape(-1, C, h, w)
         target_slices = target_slices.reshape(-1, C, h, w)
         # sample a subset of slices
-        if self.choose_slice_ratio < 1.0:
+        ratio = force_ratio if force_ratio is not None else self.choose_slice_ratio
+        if ratio < 1.0:
             num_slices = pred_slices.shape[0]
-            num_chosen_slices = max(int(num_slices * self.choose_slice_ratio), self.choose_slice_low_limit)
+            num_chosen_slices = max(int(num_slices * ratio), self.choose_slice_low_limit)
             chosen_indices = torch.randperm(num_slices)[:num_chosen_slices]
             pred_slices = pred_slices[chosen_indices]
             target_slices = target_slices[chosen_indices]
