@@ -31,6 +31,27 @@ def spectral_norm(module, mode=True):
         return nn.utils.spectral_norm(module)
     return module
 
+
+class GateConv(nn.Module):
+    def __init__(self, in_channels, out_channels, kernel_size=3, stride=1, padding=1, transpose=False):
+        super(GateConv, self).__init__()
+        self.out_channels = out_channels
+        if transpose:
+            self.gate_conv = nn.ConvTranspose3d(in_channels, out_channels,
+                                                kernel_size=kernel_size,
+                                                stride=stride, padding=padding)
+        else:
+            self.gate_conv = nn.Conv3d(in_channels, out_channels,
+                                       kernel_size=kernel_size,
+                                       stride=stride, padding=padding)
+
+    def forward(self, x):
+        x = self.gate_conv(x)
+        (x, g) = torch.split(x, self.out_channels, dim=1)
+        return x * torch.sigmoid(g)
+
+
+
 class ConvDownSample(nn.Module):
     def __init__(self, config):
         super().__init__()
@@ -76,16 +97,119 @@ class ConvDownSample(nn.Module):
         else:
             raise NotImplementedError
 
-    def forward(self, x):
+    def forward(self, x, *args, **kwargs):
         return self.blocks(x)
 
-    def forward_multi_features(self, x):
+    def forward_multi_features(self, x, *args, **kwargs):
         feature_maps = []
         for block in self.blocks:
             x = block(x)
             feature_maps.append(x)
         return feature_maps # only return the feature maps, not the final output
 
+
+class ConvDownSampleWithMAE(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.aggregate_start_ind = config["downsample"]["num_blocks"] - config["mae_upsample"]["num_blocks"]
+        self.use_spectral_norm = (config["norm_type"] == "SpectralNorm3D")
+        self.downsample_blocks = self.create_downsample_blocks(config["downsample"])
+        self.mae_upsample_blocks = self.create_mae_upsample_blocks(config["mae_upsample"])
+        assert config["downsample"]["out_channels_final"] == config["mae_upsample"]["in_channels"]
+        self.weight_parameters = [nn.Parameter(torch.tensor(0, dtype=torch.float32), requires_grad=True), ] * (config[["mae_upsample"]]["num_blocks"])
+
+    def create_mae_upsample_blocks(self, config):
+        blocks = []
+        # first layer
+        in_channels = config["in_channels"]
+        out_channels = in_channels // 2
+        for i in range(config["num_blocks"]):
+            if config["conv_type"] == "Conv3D":
+                block = nn.Sequential(
+                    Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=1, padding=1, transpose=True, use_spectral_norm=self.use_spectral_norm),
+                    self.create_norm_layer(config["norm_type"], out_channels),
+                    nn.ReLU(True)
+                )
+            elif config["conv_type"] == "GateConv3D":
+                block = nn.Sequential(
+                    GateConv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=1, padding=1, transpose=True),   # only support BN with GatedConv now
+                    self.create_norm_layer(config["norm_type"], out_channels),
+                    nn.ReLU(True)
+                )
+            else:
+                raise NotImplementedError
+            blocks.append(block)
+            in_channels = out_channels
+            out_channels = in_channels // 2
+        return nn.Sequential(*blocks)
+
+    def create_downsample_blocks(self, config):
+        blocks = []
+        # first layer
+        out_channels = int(config["out_channels_final"] / (2 ** (config["num_blocks"] - 1)))
+        block = nn.Sequential(
+            nn.ReflectionPad3d(3),
+            Conv(in_channels=config["in_channels"], out_channels=out_channels, kernel_size=7, stride=2, padding=0, use_spectral_norm=self.use_spectral_norm),
+            # currently using kernel_size=7 (padding=3), if need to consume less GPU memory, can change to kernel_size=5  (padding=2) / 3 (padding=1)
+            # when using kernel size=7 might be too huge for the first layer, so need to tune this in the future
+            # when batch_size=4, this consumes 23G(peak) 8G(final) GPU memory for this layer simple (precision of torch: float32)
+            # only this layer cost
+            # test scale: teeth data, (480, 320, 320)
+            self.create_norm_layer(config["norm_type"], out_channels),
+            nn.ReLU(True)
+        )
+        blocks.append(block)
+        # other layers
+        for i in range(config["num_blocks"] - 1):
+            in_channels = out_channels # same as the last layer
+            out_channels = in_channels * 2
+            block = nn.Sequential(
+                Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=2, padding=1, use_spectral_norm=self.use_spectral_norm),
+                self.create_norm_layer(config["norm_type"], out_channels),
+                nn.ReLU(True)
+            )
+            blocks.append(block)
+        return nn.Sequential(*blocks)
+
+    @staticmethod
+    def create_norm_layer(norm_type, out_channels):
+        if norm_type == "BatchNorm3D":
+            return nn.BatchNorm3d(out_channels)
+        elif norm_type == "SpectralNorm3D":
+            return nn.Identity() # this will enable the spectral norm in the Conv class, here just need to add Identity
+        else:
+            raise NotImplementedError
+
+    def forward(self, x, mae_feats, *args, **kwargs):
+        # generate the upsample feats from mae_feats
+        mae_upsample_feats = [mae_feats, ]
+        tmp_feats = mae_feats
+        for i, block in enumerate(self.mae_upsample_blocks):
+            tmp_feats = block(tmp_feats)
+            mae_upsample_feats.append(tmp_feats * self.weight_parameters[i])
+        mae_upsample_feats.reverse()    # reverse the order to match the downsample feats
+        for j, block in enumerate(self.downsample_blocks):
+            if j >= self.aggregate_start_ind:
+                x = x + mae_upsample_feats[j - self.aggregate_start_ind]
+            x = block(x)
+        return x
+
+    def forward_multi_features(self, x, mae_feats, *args, **kwargs):
+        feature_maps = []
+        # generate the upsample feats from mae_feats
+        mae_upsample_feats = [mae_feats, ]
+        tmp_feats = mae_feats
+        for i, block in enumerate(self.mae_upsample_blocks):
+            tmp_feats = block(tmp_feats)
+            mae_upsample_feats.append(tmp_feats * self.weight_parameters[i])
+        mae_upsample_feats.reverse()  # reverse the order to match the downsample feats
+        for j, block in enumerate(self.downsample_blocks):
+            if j >= self.aggregate_start_ind:
+                x = x + mae_upsample_feats[j - self.aggregate_start_ind]
+            x = block(x)
+            feature_maps.append(x)
+        return feature_maps # only return the feature maps, not the final output
 
 
 class FeatureProcessor:
@@ -175,6 +299,8 @@ class FFCDoubleAggregateBottleNeck(nn.Module):
 def create_down_sampler(config):
     if config["type"] == "Conv3D":
         return ConvDownSample(config)
+    elif config["type"] == "Conv3DWithMAE":
+        return ConvDownSampleWithMAE(config)
     else:
         raise NotImplementedError
 
@@ -195,7 +321,7 @@ class TSVI3DEncoder(nn.Module):
         self.test_downsample_cache = None   # avoid multi forward down-sampling of the same batch in test time
 
     def forward(self, batch, sampled_coord_embedding, sampler_dict):
-        down_sample_feats = self.DownSample.forward_multi_features(batch["masked_image"])
+        down_sample_feats = self.DownSample.forward_multi_features(batch["masked_image"], batch["mae_feats"])
         mae_feats = batch["mae_feats"]
         encoder_feats = self.BottleNeck(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict)
         return encoder_feats
@@ -203,7 +329,7 @@ class TSVI3DEncoder(nn.Module):
     def forward_single_test(self, batch, sampled_coord_embedding, sampler_dict):
         # only for test
         if self.test_downsample_cache is None:
-            self.test_downsample_cache = self.DownSample.forward_multi_features(batch["masked_image"])
+            self.test_downsample_cache = self.DownSample.forward_multi_features(batch["masked_image"], batch["mae_feats"])
         down_sample_feats = self.test_downsample_cache
         mae_feats = batch["mae_feats"]
         encoder_feats = self.BottleNeck(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict)

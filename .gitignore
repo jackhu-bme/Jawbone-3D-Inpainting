@@ -127,6 +127,8 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
+ade20k
+data_repo
 ade20k/
 data_repo/
 ckpts
@@ -134,6 +136,6 @@ logs
 
 MAE3d/outputs
 MAE3d/data
-MAE3d/example_Data
+MAE3d/example_data
 MAE3d/test_debug.py
 MAE3d/pretrained_weights
