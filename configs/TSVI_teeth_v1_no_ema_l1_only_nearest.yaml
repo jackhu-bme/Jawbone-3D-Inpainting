@@ -1,7 +1,7 @@
 datamodule:
     train:
         batch_size: 1
-        num_workers: 2
+        num_workers: 4
     val:
         batch_size: 1
         num_workers: 4
@@ -205,7 +205,7 @@ model:
       ema_beta: 0.999
       ema_range: ['encoder']  # update encoder only
     # default use the slice sampler, sample slices from each view to show the inpainting results
-    sample_period: 100
+    sample_period: 25
   ValOptions:
     post_process:
       a_min: -400.0
@@ -217,7 +217,7 @@ model:
 
 trainer:
   fast_dev_run: true
-  eval_epoch: 100  # sample more frequently but total validation is done less frequently
+  eval_epoch: 20  # sample more frequently but total validation is done less frequently
   ckpt_epoch: 10
 #  eval_period: 1
   logging_every: 1
@@ -229,7 +229,7 @@ trainer:
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
-  gpus: [0,1]
+  gpus: [0, 1]
   torch_float32_mul_precision: medium
 
 

@@ -121,7 +121,7 @@ model:
         Prob_list: [ 0.5, 0.5 ]
       testing:
         type: SliceSampler
-        test_batch_size: 24 # tune according to the gpu memory
+        test_batch_size: 8 # tune according to the gpu memory
     CoordEmbedder:
       type: FourierEmbedder
       max_freq_log2: 11

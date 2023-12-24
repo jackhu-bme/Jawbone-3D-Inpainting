@@ -95,6 +95,8 @@ class Inpaint3DModel(pl.LightningModule):
 
         self.saver = nifti_saver.NiftiSaver(output_dir=self.eval_path, output_postfix="", separate_folder=False)
 
+        self.validation_step_outputs = []
+
     @staticmethod
     def add_info_in_batch(batch):
         """
@@ -446,7 +448,7 @@ class Inpaint3DModel(pl.LightningModule):
         for dim in range(2, 5):
             with torch.no_grad():
                 # todo: support iterative pcp loss in the future, this can use more ratio of data with a more precise pcp loss estimate
-                pcp_loss = self.loss_pcp.forward_slices(gen_img, ori_img, slice_dim=dim, force_ratio=0.2).item()
+                pcp_loss = self.loss_pcp.forward_slices(gen_img, ori_img, slice_dim=dim, force_ratio=0.2)
                 metrics_dict[f'pcp_{dim - 2}'] = pcp_loss
         return metrics_dict
 
@@ -512,7 +514,8 @@ class Inpaint3DModel(pl.LightningModule):
             # todo: calculate the metrics, currently only the l2 distance
             # todo: save folder add the prefix of training step currently
             self.save_batch(result_tuple, name_tuple)
-            return metric_dict
+            self.validation_step_outputs.append(metric_dict)
+        return metric_dict
 
 
     def on_validation_epoch_end(self):
@@ -532,6 +535,8 @@ class Inpaint3DModel(pl.LightningModule):
         # make the networks into train mode after validation
         self.G.train()
         self.D.train()
+
+        self.validation_step_outputs.clear()  # free memory
 
 
     def configure_optimizers(self):

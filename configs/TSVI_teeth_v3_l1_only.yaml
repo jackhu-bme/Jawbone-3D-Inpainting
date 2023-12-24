@@ -113,7 +113,7 @@ model:
         type: CombinedRandomSampler
         Sampler_list:
           - type: SliceSampler
-            n_layers_each_view: [ 2, 2, 2 ]
+            n_layers_each_view: [ 1, 1, 1 ]
           - type: Patch3DSampler
             tag: patch
             patch_size: [ 64, 64, 64 ]
@@ -136,7 +136,7 @@ model:
           num_blocks: 5
         mae_upsample:
           # the default kernel size of all the layers are 3, and the default stride is 2
-          conv_type: GatedConv3D # todo: compare with Conv3D
+          conv_type: GateConv3D # todo: compare with Conv3D
           norm_type: BatchNorm3D
           in_channels: 384
           num_blocks: 4

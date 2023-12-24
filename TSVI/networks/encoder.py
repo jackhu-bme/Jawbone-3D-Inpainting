@@ -37,11 +37,11 @@ class GateConv(nn.Module):
         super(GateConv, self).__init__()
         self.out_channels = out_channels
         if transpose:
-            self.gate_conv = nn.ConvTranspose3d(in_channels, out_channels,
+            self.gate_conv = nn.ConvTranspose3d(in_channels, out_channels * 2,
                                                 kernel_size=kernel_size,
                                                 stride=stride, padding=padding)
         else:
-            self.gate_conv = nn.Conv3d(in_channels, out_channels,
+            self.gate_conv = nn.Conv3d(in_channels, out_channels * 2,
                                        kernel_size=kernel_size,
                                        stride=stride, padding=padding)
 
@@ -113,11 +113,10 @@ class ConvDownSampleWithMAE(nn.Module):
         super().__init__()
         self.config = config
         self.aggregate_start_ind = config["downsample"]["num_blocks"] - config["mae_upsample"]["num_blocks"]
-        self.use_spectral_norm = (config["norm_type"] == "SpectralNorm3D")
         self.downsample_blocks = self.create_downsample_blocks(config["downsample"])
         self.mae_upsample_blocks = self.create_mae_upsample_blocks(config["mae_upsample"])
         assert config["downsample"]["out_channels_final"] == config["mae_upsample"]["in_channels"]
-        self.weight_parameters = [nn.Parameter(torch.tensor(0, dtype=torch.float32), requires_grad=True), ] * (config[["mae_upsample"]]["num_blocks"])
+        self.weight_parameters = nn.Parameter(torch.zeros((config["mae_upsample"]["num_blocks"],), dtype=torch.float32), requires_grad=True)
 
     def create_mae_upsample_blocks(self, config):
         blocks = []
@@ -127,13 +126,13 @@ class ConvDownSampleWithMAE(nn.Module):
         for i in range(config["num_blocks"]):
             if config["conv_type"] == "Conv3D":
                 block = nn.Sequential(
-                    Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=1, padding=1, transpose=True, use_spectral_norm=self.use_spectral_norm),
+                    Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=4, stride=2, padding=1, transpose=True, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),
                     self.create_norm_layer(config["norm_type"], out_channels),
                     nn.ReLU(True)
                 )
             elif config["conv_type"] == "GateConv3D":
                 block = nn.Sequential(
-                    GateConv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=1, padding=1, transpose=True),   # only support BN with GatedConv now
+                    GateConv(in_channels=in_channels, out_channels=out_channels, kernel_size=4, stride=2, padding=1, transpose=True),   # only support BN with GatedConv now
                     self.create_norm_layer(config["norm_type"], out_channels),
                     nn.ReLU(True)
                 )
@@ -150,7 +149,7 @@ class ConvDownSampleWithMAE(nn.Module):
         out_channels = int(config["out_channels_final"] / (2 ** (config["num_blocks"] - 1)))
         block = nn.Sequential(
             nn.ReflectionPad3d(3),
-            Conv(in_channels=config["in_channels"], out_channels=out_channels, kernel_size=7, stride=2, padding=0, use_spectral_norm=self.use_spectral_norm),
+            Conv(in_channels=config["in_channels"], out_channels=out_channels, kernel_size=7, stride=2, padding=0, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),
             # currently using kernel_size=7 (padding=3), if need to consume less GPU memory, can change to kernel_size=5  (padding=2) / 3 (padding=1)
             # when using kernel size=7 might be too huge for the first layer, so need to tune this in the future
             # when batch_size=4, this consumes 23G(peak) 8G(final) GPU memory for this layer simple (precision of torch: float32)
@@ -165,7 +164,7 @@ class ConvDownSampleWithMAE(nn.Module):
             in_channels = out_channels # same as the last layer
             out_channels = in_channels * 2
             block = nn.Sequential(
-                Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=2, padding=1, use_spectral_norm=self.use_spectral_norm),
+                Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=2, padding=1, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),
                 self.create_norm_layer(config["norm_type"], out_channels),
                 nn.ReLU(True)
             )
@@ -322,6 +321,7 @@ class TSVI3DEncoder(nn.Module):
 
     def forward(self, batch, sampled_coord_embedding, sampler_dict):
         down_sample_feats = self.DownSample.forward_multi_features(batch["masked_image"], batch["mae_feats"])
+        torch.cuda.empty_cache()
         mae_feats = batch["mae_feats"]
         encoder_feats = self.BottleNeck(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict)
         return encoder_feats
