@@ -76,9 +76,10 @@ class SliceSampler(nn.Module):
 
 
 
-    def interpolate_sampled_feats(self, feats, size, sampler_dict):
+    def interpolate_sampled_feats(self, feats, size, sampler_dict, nearest=False):
         """
         interpolate the sampled feats to the same shape as the before down-sampled feats (image-level actually)
+        :param nearest: whether to use nearest sampling for feature interpolation
         :param feats:
         :param size: the image_shape parameter acquired from the sampler_dict/batch
         :param sampler_dict: for the SliceSampler, "axial_indexes": random_axial_indexes (shape: [B, n_layers_each_view[0]]), so on
@@ -106,9 +107,14 @@ class SliceSampler(nn.Module):
 
         # interpolate the feats using F.grid_sample on gpu
 
-        axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=True)
-        coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=True)
-        sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=True)
+        if not nearest:
+            axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=True)
+            coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=True)
+            sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=True)
+        else:
+            axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=True, mode="nearest")
+            coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=True, mode="nearest")
+            sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=True, mode="nearest")
 
         return [axial_feats, coronal_feats, sagittal_feats]
 
@@ -270,13 +276,14 @@ class Patch3DSampler(nn.Module):
 
         return sampled_patch, [start_h, start_w, start_d]
 
-    def interpolate_sampled_feats(self, feats, size, sampler_dict, return_list=True):
+    def interpolate_sampled_feats(self, feats, size, sampler_dict, return_list=True, nearest=False):
         """
         interpolate the sampled feats to the same shape as the before down-sampled feats (image-level actually)
         :param feats:
         :param size: the image_shape parameter acquired from the sampler_dict/batch
         :param sampler_dict: for the Patch3DSampler, "start_index": [start_h, start_w, start_d],  "patch_size": self.patch_size
         :param return_list: whether to return a list of the same element, for better code in InpaintModel3D
+        :param nearest: whether to use nearest sampling for feature interpolation
         :return:
 
         """
@@ -304,7 +311,10 @@ class Patch3DSampler(nn.Module):
 
         # interpolate the feats using F.grid_sample on gpu
         sampled_patch_coords = sampled_patch_coords.to(feats.device)
-        sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=True)
+        if not nearest:
+            sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=True)
+        else:
+            sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=True, mode="nearest")
 
         if return_list:
             return [sampled_patch_feats, sampled_patch_feats.clone(), sampled_patch_feats.clone()]

@@ -4,6 +4,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torch
 
+from .ffc3d import NLayerFFCResNet
+
 # Conv support use or not spectral norm
 class Conv(nn.Module):
     def __init__(self, in_channels, out_channels, kernel_size=3, stride=1, padding=1, transpose=False,
@@ -108,6 +110,12 @@ class FeatureProcessor:
             # interpolate the encoded features to the same shape as the before down-sampled features
             aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape, sampler_dict=sampler_dict)
             aggregated_encoded_feats_multi_views = [sampler.interpolate_sampled_feats(encoded_feat, size=image_shape, sampler_dict=sampler_dict) for encoded_feat in encoded_feats]
+        elif self.point_aggregation_type == "Nearest":
+            aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape,
+                                                                                 sampler_dict=sampler_dict, nearest=True)
+            aggregated_encoded_feats_multi_views = [
+                sampler.interpolate_sampled_feats(encoded_feat, size=image_shape, sampler_dict=sampler_dict, nearest=True) for
+                encoded_feat in encoded_feats]
         else:
             raise NotImplementedError
         if self.feature_aggregation_type == "AllConcat":
@@ -137,6 +145,33 @@ class SimpleConcatBottleNeck(nn.Module):
         return aggregated_feats
 
 
+
+class FFCDoubleAggregateBottleNeck(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.ffc = NLayerFFCResNet(dim=config["FFCResnetBlock"]["dim"], n_layers=config["FFCResnetBlock"]["n_layers"])
+        self.mae_feat_conv_1 = self.create_mae_feat_conv(config["mae_feat_conv"])
+        self.mae_feat_conv_2 = self.create_mae_feat_conv(config["mae_feat_conv"])
+        # used as a projector from mae_feats to the same dim as the down_sample_feats
+        self.feature_processor = FeatureProcessor(config["FeatureProcessor"])
+
+
+    def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict):
+        mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
+        mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
+        ffc_feats = self.ffc(mae_feats_projected_1 + down_sample_feats[-1])
+        added_feats = ffc_feats + mae_feats_projected_2
+        aggregated_feats = self.feature_processor(added_feats, down_sample_feats, sampled_coord_embedding, sampler_dict)
+        return aggregated_feats
+    def create_mae_feat_conv(self, config):
+        if config["type"] == "Conv3D":
+            return Conv(in_channels=config["in_channels"], out_channels=config["out_channels"], kernel_size=1, stride=1, padding=0, use_spectral_norm=config["use_spectral_norm"])
+        elif config["type"] == "Identity":
+            return nn.Identity()
+        else:
+            raise NotImplementedError
+
 def create_down_sampler(config):
     if config["type"] == "Conv3D":
         return ConvDownSample(config)
@@ -146,6 +181,8 @@ def create_down_sampler(config):
 def create_bottle_neck(config):
     if config["type"] == "SimpleConcat":
         return SimpleConcatBottleNeck(config)
+    elif config["type"] == "FFCDoubleAggregate":
+        return FFCDoubleAggregateBottleNeck(config)
     else:
         raise NotImplementedError
 

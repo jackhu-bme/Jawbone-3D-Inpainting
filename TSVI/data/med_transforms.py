@@ -44,7 +44,7 @@ def get_train_transforms_by_name(train_config):
                                        range_y=args["RandRotated"]["range_y"],
                                        range_z=args["RandRotated"]["range_z"],
                                        mode=["bilinear", "nearest"],
-                                       padding_mode=["border", "zeros"]),
+                                       padding_mode=["zeros", "zeros"]),    # the image is rescaled to [0, 1] already
                 transforms.RandZoomd(keys=["image", "mask"],
                                      prob=args["RandZoomd"]["prob"],
                                      min_zoom=args["RandZoomd"]["min_zoom"],

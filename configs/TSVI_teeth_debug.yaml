@@ -1,7 +1,7 @@
 datamodule:
     train:
-        batch_size: 2
-        num_workers: 2
+        batch_size: 1
+        num_workers: 1
     val:
         batch_size: 1
         num_workers: 4
@@ -21,7 +21,7 @@ datamodule:
             predict: prediction
         mask:
             type: mixed
-            paired_ratio: 0.5
+            paired_ratio: 0.1
             segmentation_mask_json: segmentation_mask_list_tmp_raw.json
         transforms:
             train:
@@ -135,9 +135,17 @@ model:
         out_channels_final: 384
         num_blocks: 5
       BottleNeck:
-        type: SimpleConcat # add the pretrained mae feature with learnable weight
-        # num_layers: 3
-        # layer_type: ffc_attn_layers  # 0 for the first version, next version will add support for ffc attn layers
+        type: SimpleConcat
+#        type: FFCDoubleAggregate # add the pretrained mae feature with learnable weight
+#        mae_feat_conv:
+#          type: Conv3D
+#          in_channels: 384
+#          out_channels: 384
+#          use_spectral_norm: true
+#          # type: Identity
+#        FFCResnetBlock:
+#          n_layers: 9
+#          dim: 384
         FeatureProcessor:
           FeatureAggregation: AllConcat # also support LastOnly, todo: support all concat with level embedding/ with level start/end token
           PointAggregation: Interpolation # todo: support other aggregation methods, like concat the feature and distance
@@ -172,8 +180,8 @@ model:
       weights_path: './'
       weight: 1.0
     fm:
-      use_fm: False
-      weight: 0.0
+      use_fm: true
+      weight: 50.0
     adv:
       use_adv: True
       type: softplus # todo: support more type, like lsgan
@@ -229,6 +237,6 @@ trainer:
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
-  gpus: [4,]
+  gpus: [0,]
   torch_float32_mul_precision: medium
 
