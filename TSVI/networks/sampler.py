@@ -328,6 +328,9 @@ class Patch3DSampler(nn.Module):
         # sample the coords according to the indexes, use the channel dim as the dim to place x, y, z temporarily
         rescaled_coords = torch.einsum("b h w d c->b c h w d", rescaled_coords)  # [B, C(3), H, W, D]
 
+        # reason for this flip function is the same as the SliceSampler
+        rescaled_coords = torch.flip(rescaled_coords, dims=[1])
+
         # sample patches first based on start_h/w/d
         sampled_patch_coords, _ = self.sampling_on_feats(rescaled_coords, patch_size, random=False, start_h=start_index[0], start_w=start_index[1], start_d=start_index[2], reshape=True)
 
