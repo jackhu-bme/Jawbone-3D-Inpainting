@@ -102,6 +102,28 @@ class SliceSampler(nn.Module):
         # sample the coords according to the indexes, use the channel dim as the dim to place x, y, z temporarily
         rescaled_coords = torch.einsum("b h w d c->b c h w d", rescaled_coords)  # [B, C(3), H, W, D]
 
+        # NOTE: THIS FLIP IS VERY IMPORTANT
+        # if not using this flip, the coords follow the order of [x, y, z], but when grid sampling, the order is [z, y, x] for passing in
+        # a very brief example of this feature:
+        # import torch
+        # a = torch.tensor([[1., 4., 5.], [3., 4., 6.]])
+        # print(a.shape)
+        # a = a.view((1, 1, 2, 3))
+        # c = torch.tensor([[0., -1.], [-1., 0.]])
+        # c = c.view((1, 1, 2, 2))
+        # d = torch.nn.functional.grid_sample(a, c, align_corners=True)
+        # print(d)
+
+        # outs:
+        # torch.Size([2, 3])
+        # (tensor([[[[1., 4., 5.],
+        #            [3., 4., 6.]]]]),
+        #  tensor([[[[4., 2.]]]]))
+
+        # thanks for colab to help me find this bug by experimenting with the grid_sample function
+
+        rescaled_coords = torch.flip(rescaled_coords, dims=[1])  # flip the coords to be consistent with the sampling process
+
         _, [axial_rescaled_coords, coronal_rescaled_coords, sagittal_rescaled_coords] = (
             self.sample_on_feats(rescaled_coords, axial_indexes, coronal_indexes, sagittal_indexes, random=False, reshape=True))
 
@@ -217,9 +239,9 @@ class Patch3DSampler(nn.Module):
         B, C, H, W, D = batch_shape
         H_p, W_p, D_p = patch_size
         assert H > H_p and W > W_p and D > D_p
-        start_h = torch.randint(0, H - H_p + 1, (B, ))
-        start_w = torch.randint(0, W - W_p + 1, (B, ))
-        start_d = torch.randint(0, D - D_p + 1, (B, ))
+        start_h = torch.randint(0, H - H_p, (B, ))
+        start_w = torch.randint(0, W - W_p, (B, ))
+        start_d = torch.randint(0, D - D_p, (B, ))
         return [start_h, start_w, start_d]
 
 

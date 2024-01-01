@@ -514,12 +514,12 @@ class MAE3D(nn.Module):
             return combined.detach()    # todo: check combined or recon is better
 
 
-    def forward_single_feature(self, x, mask, return_image=True):
+    def forward_single_feature(self, x, mask, return_intensity=False):
         """
 
         :param x: original input 3d batch image, B, C, H, W, D, B=1 as single data
         :param mask: 3d mask with the same size as x, B, C=1, H, W, D, B=1 as single data
-        :param return_image: whether convert to image, todo: not used yet, check the use after this function completed
+        :param return_intensity: whether to return the intensity results
         :return:
         """
 
@@ -530,13 +530,12 @@ class MAE3D(nn.Module):
         in_chans = x.size(1)
         assert in_chans == args.in_chans
         out_chans = self.out_chans
-        B, C, H, W, D = x.shape
+        B, C, H, W, D_d = x.shape
         patch_size = to_3tuple(self.patch_size)
-        grid_size = (H // patch_size[0], W // patch_size[1], D // patch_size[2])
+        grid_size = (H // patch_size[0], W // patch_size[1], D_d // patch_size[2])
         x = patchify_image(x, self.patch_size)
 
-        patch_ori_x = x.clone()
-        N, L, D = x.shape  # batch, length, dim # attention: D is changed, and this implementation is ugly
+        N, L, D = x.shape  # batch, length, dim
 
         mask = F.interpolate(mask, size=[grid_size[0], grid_size[1], grid_size[2]],
                              mode='area')  # mask shape:B, 1, H//ph, W//pw, D//pd
@@ -550,8 +549,6 @@ class MAE3D(nn.Module):
         mask_shuffle_indices = masked_shuffle_indices(mask, device=x.device)
 
         mask_unshuffle_indices = mask_shuffle_indices.argsort(dim=1)
-
-        mask = mask.unsqueeze(1).unsqueeze(1)  # [N, 1, 1, L]
 
         shuffled_x = x.gather(dim=1, index=mask_shuffle_indices[:, :, None].expand(-1, -1, out_chans))
 
@@ -578,17 +575,32 @@ class MAE3D(nn.Module):
         # all_x = all_x + shuffled_decoder_pos_embed
 
         # forward decoder
-        all_x = self.decoder.forward_features(all_x)
-        _, _, feat_outs = all_x.shape
+        all_x_feats = self.decoder.forward_features(all_x)
+
+        if return_intensity:
+            all_x_intensity = self.decoder.head(all_x_feats)
+        else:
+            all_x_intensity = None
+
+        _, _, feat_outs = all_x_feats.shape
 
         # shuffle back
-        all_x = all_x[:, 1:, :].gather(dim=1, index=mask_unshuffle_indices[:, :, None].expand(-1, -1, feat_outs))
+        all_x_feats = all_x_feats[:, 1:, :].gather(dim=1, index=mask_unshuffle_indices[:, :, None].expand(-1, -1, feat_outs))
 
-        all_x = all_x.reshape(N, grid_size[0], grid_size[1], grid_size[2], feat_outs).permute(0, 4, 1, 2, 3).contiguous()
-
-        return all_x.detach()    # todo: check combined or recon is better
+        all_x_feats = all_x_feats.reshape(N, grid_size[0], grid_size[1], grid_size[2], feat_outs).permute(0, 4, 1, 2, 3).contiguous()
 
 
+        if return_intensity:
+            all_x_intensity = all_x_intensity[:, 1:, :].gather(dim=1, index=mask_unshuffle_indices[:, :, None].expand(-1, -1, out_chans))   # N, L, D_new
+            # split D_new into C, patch_size[0], patch_size[1], patch_size[2]
+            all_x_intensity = all_x_intensity.reshape(N, grid_size[0], grid_size[1], grid_size[2], C, patch_size[0], patch_size[1], patch_size[2]).permute(0, 4, 1, 5, 2, 6, 3, 7).contiguous()
+            # back to original image size
+            all_x_intensity = all_x_intensity.reshape(N, C, H, W, D_d)
+
+        if return_intensity:
+            return all_x_feats.detach(), all_x_intensity.detach()
+        else:
+            return all_x_feats.detach()
 
 
 
@@ -633,7 +645,7 @@ class MAE3D(nn.Module):
             # for debug only!
             if mae_feature_type == "single":
                 print(f"fake forwarding mae with a down_sample ratio of 32 for debugging, should be checked!")
-                batch["mae_feats"] = F.interpolate(batch["image"], scale_factor=1/32, mode='trilinear', align_corners=True).repeat(1, 324, 1, 1, 1)
+                batch["mae_feats"] = F.interpolate(batch["image"], scale_factor=1/32, mode='trilinear', align_corners=True).repeat(1, 384, 1, 1, 1)
                 print(f"mae feats shape is {batch['mae_feats'].shape} after fake fake_forward")
             else:
                 return NotImplementedError
@@ -643,8 +655,19 @@ class MAE3D(nn.Module):
                 batch_size = batch["image"].shape[0]
                 mae_feats = []
                 for i in range(batch_size):
-                    mae_feats.append(self.forward_single_feature(batch["image"][i:i+1], batch["mask"][i:i+1], return_image=False))
+                    mae_feats.append(self.forward_single_feature(batch["image"][i:i+1], batch["mask"][i:i+1], return_intensity=False))
                 batch["mae_feats"] = torch.cat(mae_feats, dim=0)
+            elif mae_feature_type == "single_with_intensity":
+                # iteratively test single data and then concat
+                batch_size = batch["image"].shape[0]
+                mae_feats = []
+                mae_intensities = [] # estimated mae_intensity
+                for i in range(batch_size):
+                    mae_feat, mae_intensity = self.forward_single_feature(batch["image"][i:i+1], batch["mask"][i:i+1], return_intensity=True)
+                    mae_feats.append(mae_feat)
+                    mae_intensities.append(mae_intensity)
+                batch["mae_feats"] = torch.cat(mae_feats, dim=0)
+                batch["mae_intensities"] = torch.cat(mae_intensities, dim=0)
             else:
                 return NotImplementedError
         return batch

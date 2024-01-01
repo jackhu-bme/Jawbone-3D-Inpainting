@@ -21,7 +21,7 @@ datamodule:
             predict: prediction
         mask:
             type: mixed
-            paired_ratio: 0.5
+            paired_ratio: 0.1
             segmentation_mask_json: segmentation_mask_list_tmp_raw.json
         transforms:
             train:
@@ -120,14 +120,14 @@ model:
         Prob_list: [ 0.5, 0.5 ]
       testing:
         type: SliceSampler
-        test_batch_size: 3 # tune according to the gpu memory
+        test_batch_size: 8 # tune according to the gpu memory
     CoordEmbedder:
       type: FourierEmbedder
       max_freq_log2: 11
       num_freqs: 12
     Encoder:
       DownSampling:
-        type: Conv3DWithMAE # "ResConv3D" will be supported in the future
+        type: Conv3DWithMAE
         downsample:
           # the default kernel size of the first layer is 7(others 3), and the default stride is 2
           norm_type: SpectralNorm3D # todo: compare with BatchNorm3D

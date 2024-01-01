@@ -116,7 +116,7 @@ model:
             n_layers_each_view: [ 1, 1, 1 ]
           - type: Patch3DSampler
             tag: patch
-            patch_size: [ 48, 48, 48 ]
+            patch_size: [ 64, 64, 64 ]
         Prob_list: [ 0.5, 0.5 ]
       testing:
         type: SliceSampler

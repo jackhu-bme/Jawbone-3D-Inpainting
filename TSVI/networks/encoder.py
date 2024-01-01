@@ -217,7 +217,7 @@ class FeatureProcessor:
         self.feature_aggregation_type = config["FeatureAggregation"]
         self.point_aggregation_type = config["PointAggregation"]
 
-    def __call__(self, mae_feats, encoded_feats, sampled_coord_embedding, sampler_dict):
+    def __call__(self, mae_feats, encoded_feats, sampled_coord_embedding, sampler_dict, **kwargs):
         """
         process features for a single batch
         scale factor is 32 (r)
@@ -229,6 +229,14 @@ class FeatureProcessor:
         """
         image_shape = sampler_dict["image_shape"]
         sampler = sampler_dict["sampler_obj"]
+        use_mae_intensities = "mae_intensities" in kwargs.keys() and "use_mae_intensities" in kwargs.keys() and kwargs["use_mae_intensities"]
+        # image-level sampling
+        if use_mae_intensities:
+            mae_intensities = kwargs["mae_intensities"]
+            sampled_mae_intensities = sampler.sample_by_dict(mae_intensities, sampler_dict)
+        else:
+            sampled_mae_intensities = None
+        # feature-level sampling and interpolation (outs are image-level features)
         if self.point_aggregation_type == "Interpolation":
             # interpolate the encoded features to the same shape as the before down-sampled features
             aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape, sampler_dict=sampler_dict)
@@ -241,6 +249,7 @@ class FeatureProcessor:
                 encoded_feat in encoded_feats]
         else:
             raise NotImplementedError
+        # image-level aggregation
         if self.feature_aggregation_type == "AllConcat":
             # concat the feats of all scales in encoded_feats for each view
             aggregated_encoded_feats_multi_views_concat = []
@@ -249,6 +258,8 @@ class FeatureProcessor:
                 aggregated_encoded_feats_multi_views_concat.append(single_view_concat)
             # concat the encoded feats with the mae feats
             aggregated_feats_multi_views = [torch.cat([aggregated_mae_feats_multi_views[i], aggregated_encoded_feats_multi_views_concat[i]], dim=1) for i in range(len(aggregated_mae_feats_multi_views))]
+            if use_mae_intensities:
+                aggregated_feats_multi_views = [torch.cat([aggregated_feats_multi_views[i], sampled_mae_intensities[i]], dim=1) for i in range(len(aggregated_feats_multi_views))]
         else:
             raise NotImplementedError
         # concat the aggregated_feats_multi_view with the sampled_coord_embedding
@@ -263,7 +274,7 @@ class SimpleConcatBottleNeck(nn.Module):
         self.feature_processor = FeatureProcessor(config["FeatureProcessor"])
 
 
-    def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict):
+    def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, **kwargs):
         aggregated_feats = self.feature_processor(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict)
         return aggregated_feats
 
@@ -278,14 +289,19 @@ class FFCDoubleAggregateBottleNeck(nn.Module):
         self.mae_feat_conv_2 = self.create_mae_feat_conv(config["mae_feat_conv"])
         # used as a projector from mae_feats to the same dim as the down_sample_feats
         self.feature_processor = FeatureProcessor(config["FeatureProcessor"])
+        self.use_mae_intensities = config["FeatureProcessor"].get("use_mae_intensities", False)
 
 
-    def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict):
+    def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, **kwargs):
         mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
         mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
         ffc_feats = self.ffc(mae_feats_projected_1 + down_sample_feats[-1])
         added_feats = ffc_feats + mae_feats_projected_2
-        aggregated_feats = self.feature_processor(added_feats, down_sample_feats, sampled_coord_embedding, sampler_dict)
+        if self.use_mae_intensities:
+            mae_intensities = kwargs["mae_intensities"]
+        else:
+            mae_intensities = None
+        aggregated_feats = self.feature_processor(added_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, use_mae_intensities=self.use_mae_intensities, mae_intensities=mae_intensities)
         return aggregated_feats
     def create_mae_feat_conv(self, config):
         if config["type"] == "Conv3D":
@@ -323,7 +339,7 @@ class TSVI3DEncoder(nn.Module):
         down_sample_feats = self.DownSample.forward_multi_features(batch["masked_image"], batch["mae_feats"])
         torch.cuda.empty_cache()
         mae_feats = batch["mae_feats"]
-        encoder_feats = self.BottleNeck(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict)
+        encoder_feats = self.BottleNeck(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, mae_intensities = batch["mae_intensities"])
         return encoder_feats
 
     def forward_single_test(self, batch, sampled_coord_embedding, sampler_dict):
