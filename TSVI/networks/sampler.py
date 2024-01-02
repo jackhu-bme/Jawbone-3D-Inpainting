@@ -7,9 +7,52 @@ from functools import partial
 
 import warnings
 
+from collections import defaultdict
 
-# todo: add functions for sampling from feature maps with different scale from the input image, implement this by partial interpolation!(whole part will cause out of memory)
-# todo: add functions for sampling the cord embedding,the embed_fn is passed in as a parameter, then sample the results of this embed_fn
+import heapq
+
+
+def get_rescaled_coords_by_shape(shape_tuple, B):
+    # this computing process is very heavy and requires a lot of memory on cpu, so it is better to compute it only once and store it in the buffer (for each shape)
+    H, W, D = shape_tuple
+    all_coords = torch.stack(torch.meshgrid([torch.arange(H), torch.arange(W), torch.arange(D)]),
+                             dim=-1)  # use cpu to avoid gpu memory overflow
+    all_coords = all_coords.view(1, H, W, D, 3).expand(B, H, W, D,
+                                                       3)  # [B, H, W, D, 3], generate the coords for each element in the batch
+
+    rescaled_coords = -1 + all_coords / torch.tensor([H, W, D], dtype=torch.float32,
+                                                     device=all_coords.device) * 2  # [B, H, W, D, 3]
+    # the coordinates are rescaled to [-1, 1], the same as the sampled coords, as this is needed in the grid_sample function
+
+    # sample the coords according to the indexes, use the channel dim as the dim to place x, y, z temporarily
+    rescaled_coords = torch.einsum("b h w d c->b c h w d", rescaled_coords)  # [B, C(3), H, W, D]
+
+    # NOTE: THIS FLIP IS VERY IMPORTANT
+    # if not using this flip, the coords follow the order of [x, y, z], but when grid sampling, the order is [z, y, x] for passing in
+    # a very brief example of this feature:
+    # import torch
+    # a = torch.tensor([[1., 4., 5.], [3., 4., 6.]])
+    # print(a.shape)
+    # a = a.view((1, 1, 2, 3))
+    # c = torch.tensor([[0., -1.], [-1., 0.]])
+    # c = c.view((1, 1, 2, 2))
+    # d = torch.nn.functional.grid_sample(a, c, align_corners=True)
+    # print(d)
+
+    # outs:
+    # torch.Size([2, 3])
+    # (tensor([[[[1., 4., 5.],
+    #            [3., 4., 6.]]]]),
+    #  tensor([[[[4., 2.]]]]))
+
+    # thanks for colab to help me find this bug by experimenting with the grid_sample function
+
+    rescaled_coords = torch.flip(rescaled_coords,
+                                 dims=[1])  # flip the coords to be consistent with the sampling process
+
+    return rescaled_coords
+
+
 class SliceSampler(nn.Module):
     def __init__(self, config):
         super().__init__()
@@ -19,6 +62,9 @@ class SliceSampler(nn.Module):
         self.n_layers_each_view = config.get("n_layers_each_view", None)    # for training or sampling (while training)
         self.test_batch_size = config.get("test_batch_size", None)  # for testing
         assert self.n_layers_each_view is not None or self.test_batch_size is not None, "n_layers_each_view or test_batch_size should be specified in the config"
+        self.shape_freq_buffer_dict = defaultdict(int)
+        self.shape_coords_buffer_dict = defaultdict(None)
+        self.buffer_max_size = config.get("buffer_max_size", 10)
 
     def sample(self, batch_shape):
         """
@@ -93,36 +139,20 @@ class SliceSampler(nn.Module):
         assert H % h == 0 and W % w == 0 and D % d == 0, f"image shape {size} should be divisible by the feats shape {feats.shape}"
         axial_indexes, coronal_indexes, sagittal_indexes = sampler_dict["axial_indexes"], sampler_dict["coronal_indexes"], sampler_dict["sagittal_indexes"]
 
-        all_coords = torch.stack(torch.meshgrid([torch.arange(H), torch.arange(W), torch.arange(D)]), dim=-1)  # use cpu to avoid gpu memory overflow
-        all_coords = all_coords.view(1, H, W, D, 3).expand(B, H, W, D, 3)  # [B, H, W, D, 3], generate the coords for each element in the batch
+        if self.shape_freq_buffer_dict[(H, W, D)] == 0:
+            rescaled_coords = get_rescaled_coords_by_shape((H, W, D), B)
+            self.shape_freq_buffer_dict[(H, W, D)] += 1
+            # when the freq is high but the coords is not stored yet, update the coords:
+            if (H, W, D) in heapq.nlargest(self.buffer_max_size, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get):
+                self.shape_coords_buffer_dict[(H, W, D)] = rescaled_coords
+                # delete the previous coords in the buffer with the smallest freq
+                min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
+                if min_freq_shape != (H, W, D):
+                    del self.shape_coords_buffer_dict[min_freq_shape]
+        else:
+            rescaled_coords = self.shape_coords_buffer_dict[(H, W, D)]
+            self.shape_freq_buffer_dict[(H, W, D)] += 1
 
-        rescaled_coords = -1 + all_coords / torch.tensor([H, W, D], dtype=torch.float32, device=all_coords.device) * 2  # [B, H, W, D, 3]
-        # the coordinates are rescaled to [-1, 1], the same as the sampled coords, as this is needed in the grid_sample function
-
-        # sample the coords according to the indexes, use the channel dim as the dim to place x, y, z temporarily
-        rescaled_coords = torch.einsum("b h w d c->b c h w d", rescaled_coords)  # [B, C(3), H, W, D]
-
-        # NOTE: THIS FLIP IS VERY IMPORTANT
-        # if not using this flip, the coords follow the order of [x, y, z], but when grid sampling, the order is [z, y, x] for passing in
-        # a very brief example of this feature:
-        # import torch
-        # a = torch.tensor([[1., 4., 5.], [3., 4., 6.]])
-        # print(a.shape)
-        # a = a.view((1, 1, 2, 3))
-        # c = torch.tensor([[0., -1.], [-1., 0.]])
-        # c = c.view((1, 1, 2, 2))
-        # d = torch.nn.functional.grid_sample(a, c, align_corners=True)
-        # print(d)
-
-        # outs:
-        # torch.Size([2, 3])
-        # (tensor([[[[1., 4., 5.],
-        #            [3., 4., 6.]]]]),
-        #  tensor([[[[4., 2.]]]]))
-
-        # thanks for colab to help me find this bug by experimenting with the grid_sample function
-
-        rescaled_coords = torch.flip(rescaled_coords, dims=[1])  # flip the coords to be consistent with the sampling process
 
         _, [axial_rescaled_coords, coronal_rescaled_coords, sagittal_rescaled_coords] = (
             self.sample_on_feats(rescaled_coords, axial_indexes, coronal_indexes, sagittal_indexes, random=False, reshape=True))
@@ -223,6 +253,10 @@ class Patch3DSampler(nn.Module):
         # todo: this is ok now, because a bigger patch / more small patches, which one is better is not for sure, currently I turn the patch size bigger instead
         # todo: this can be interesting in further research
 
+        self.shape_freq_buffer_dict = defaultdict(int)
+        self.shape_coords_buffer_dict = defaultdict(None)
+        self.buffer_max_size = config.get("buffer_max_size", 10)
+
     def sample(self, batch_shape):
         """
         sample and return only the random sample dict
@@ -318,18 +352,20 @@ class Patch3DSampler(nn.Module):
         start_index = sampler_dict["start_index"]
         patch_size = sampler_dict["patch_size"]
 
-        # generate the coords for each element in the batch
-        all_coords = torch.stack(torch.meshgrid([torch.arange(H), torch.arange(W), torch.arange(D)]), dim=-1)  # use cpu to avoid gpu memory overflow
-        all_coords = all_coords.view(1, H, W, D, 3).expand(B, H, W, D, 3)  # [B, H, W, D, 3]
-
-        # generate the re-scaled coordinates of the patches
-        rescaled_coords = -1 + all_coords / torch.tensor([H, W, D], dtype=torch.float32, device=all_coords.device) * 2  # [B, H, W, D, 3]
-
-        # sample the coords according to the indexes, use the channel dim as the dim to place x, y, z temporarily
-        rescaled_coords = torch.einsum("b h w d c->b c h w d", rescaled_coords)  # [B, C(3), H, W, D]
-
-        # reason for this flip function is the same as the SliceSampler
-        rescaled_coords = torch.flip(rescaled_coords, dims=[1])
+        if self.shape_freq_buffer_dict[(H, W, D)] == 0:
+            rescaled_coords = get_rescaled_coords_by_shape((H, W, D), B)
+            self.shape_freq_buffer_dict[(H, W, D)] += 1
+            # when the freq is high but the coords is not stored yet, update the coords:
+            if (H, W, D) in heapq.nlargest(self.buffer_max_size, self.shape_freq_buffer_dict,
+                                           key=self.shape_freq_buffer_dict.get):
+                self.shape_coords_buffer_dict[(H, W, D)] = rescaled_coords
+                # delete the previous coords in the buffer with the smallest freq
+                min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
+                if min_freq_shape != (H, W, D):
+                    del self.shape_coords_buffer_dict[min_freq_shape]
+        else:
+            rescaled_coords = self.shape_coords_buffer_dict[(H, W, D)]
+            self.shape_freq_buffer_dict[(H, W, D)] += 1
 
         # sample patches first based on start_h/w/d
         sampled_patch_coords, _ = self.sampling_on_feats(rescaled_coords, patch_size, random=False, start_h=start_index[0], start_w=start_index[1], start_d=start_index[2], reshape=True)

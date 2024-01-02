@@ -134,6 +134,9 @@ data_repo/
 ckpts
 logs
 
+profile_logs/
+profile_txt/
+
 MAE3d/outputs
 MAE3d/data
 MAE3d/example_data

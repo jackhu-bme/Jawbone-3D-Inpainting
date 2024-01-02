@@ -322,6 +322,45 @@ class Inpaint3DModel(pl.LightningModule):
             sagittal_vis_img_dict[f"channel_{i}"] = sagittal_vis_img.permute(1, 2, 0).to('cpu', torch.uint8).numpy()
         return axial_vis_img_dict, coronal_vis_img_dict, sagittal_vis_img_dict
 
+
+
+    def profile_training_step(self, batch, batch_idx):
+
+        batch = self.add_info_in_batch(batch)
+
+        self.mae.eval()
+        [g_opt, d_opt], [g_sch, d_sch] = self.configure_optimizers()
+        ######################
+        # Optimize Generator #
+        ######################
+        self.G.requires_grad_(True)
+        self.D.requires_grad_(False)
+        with torch.no_grad():
+            batch = self.mae.forward_batch_return_feature(batch, mae_feature_type=self.mae_config["mae_feature_type"],
+                                                          fake_forward=self.mae_config["debug_without_mae"])
+            # the type can be single or multiple, and will be used in the generator according to its needed type
+        loss_g, loss_dict_g, log_dict_g = self.train_G(batch)
+
+        g_opt.zero_grad()
+        loss_g.backward()
+        ##########################
+        # Optimize Discriminator #
+        ##########################
+        self.G.requires_grad_(False)
+        self.D.requires_grad_(True)
+        # processing 1 or multiple layers in train_D
+        loss_d, loss_dict_d, log_dict_d = self.train_D(batch)
+
+        # how did the pl know the loss_d should use d_opt to optimize? not g_opt?
+        # my guess: when config the optimizer, the parameter is given, self.manual_backward, only the d can be optimized when calculating the loss_d
+        d_opt.zero_grad()
+        loss_d.backward()
+
+        loss_dict = self.combine_g_d_loss_dict(loss_dict_g, loss_dict_d, log_dict_g, log_dict_d)
+        train_loss_dict = add_prefix_to_keys(loss_dict, 'train/')
+
+
+
     def training_step(self, batch, batch_idx):
         """
         after upgrading to pytorch_lightning >=2.0.0, the optimizer idx is no longer supported
@@ -530,7 +569,8 @@ class Inpaint3DModel(pl.LightningModule):
         pcp_loss_2_list = [self.validation_step_outputs[i]['pcp_2'] for i in range(len(self.validation_step_outputs))]
         pcp_loss_2_mean = torch.stack(pcp_loss_2_list).mean()
         # log the metrics
-        self.log_dict({'val/l1': l1_loss_mean, 'val/pcp_0': pcp_loss_0_mean, 'val/pcp_1': pcp_loss_1_mean, 'val/pcp_2': pcp_loss_2_mean}, sync_dist=True)
+        if self.logger:
+            self.log_dict({'val/l1': l1_loss_mean, 'val/pcp_0': pcp_loss_0_mean, 'val/pcp_1': pcp_loss_1_mean, 'val/pcp_2': pcp_loss_2_mean}, sync_dist=True)
 
         # make the networks into train mode after validation
         self.G.train()
