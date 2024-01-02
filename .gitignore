@@ -142,3 +142,5 @@ MAE3d/data
 MAE3d/example_data
 MAE3d/test_debug.py
 MAE3d/pretrained_weights
+
+*.out
