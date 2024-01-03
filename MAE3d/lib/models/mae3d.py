@@ -115,7 +115,7 @@ def build_mae3d(config, mae3d_ckpt_path=None):
                         decoder=MAEViTDecoder,
                         args=convert_to_config_object(config))
     if mae3d_ckpt_path is not None and mae3d_ckpt_path != "none":
-        mae3d_model.load_state_dict(torch.load(mae3d_ckpt_path)['state_dict'])
+        mae3d_model.load_state_dict(torch.load(mae3d_ckpt_path, map_location=torch.device('cuda'))['state_dict'])
     else:
         print("No pretrained MAE3D model loaded!")
     return mae3d_model
