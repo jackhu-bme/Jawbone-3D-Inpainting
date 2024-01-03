@@ -41,9 +41,9 @@ def main(args, config):
 
     def chrome_trace_handler(p):
         output = p.key_averages().table(sort_by="self_cpu_time_total", row_limit=50)
-        with open(txt_dir + "trace_" + str(p.step_num) + ".txt", "w") as f:
+        with open(txt_dir + "trace_with_stack" + str(p.step_num) + ".txt", "w") as f:
             f.write(output)
-        p.export_chrome_trace(profile_dir + "trace_" + str(p.step_num) + ".json")
+        p.export_chrome_trace(profile_dir + "trace_with_stack_" + str(p.step_num) + ".json")
 
     tb_trace_handler = torch.profiler.tensorboard_trace_handler(tb_profile_dir)
 
@@ -61,7 +61,9 @@ def main(args, config):
     data_batch["mask"] = data_batch["mask"].to("cuda:0")
 
 
-    with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA], profile_memory=True, schedule=torch.profiler.schedule(wait=1, warmup=1, active=3), on_trace_ready=trace_handler) as prof:
+    with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA], profile_memory=True,
+                 schedule=torch.profiler.schedule(wait=1, warmup=1, active=3), with_stack=True,
+                 on_trace_ready=trace_handler) as prof:
         # with record_function("profile_training_step"):
         for i in range(5):
             # print(len(inpaint_3d_data.train_dataloader()))

@@ -337,7 +337,7 @@ class TSVI3DEncoder(nn.Module):
 
     def forward(self, batch, sampled_coord_embedding, sampler_dict):
         down_sample_feats = self.DownSample.forward_multi_features(batch["masked_image"], batch["mae_feats"])
-        torch.cuda.empty_cache()
+        # torch.cuda.empty_cache()
         mae_feats = batch["mae_feats"]
         encoder_feats = self.BottleNeck(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, mae_intensities = batch["mae_intensities"])
         return encoder_feats

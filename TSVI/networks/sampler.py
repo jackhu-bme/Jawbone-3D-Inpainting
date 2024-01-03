@@ -12,10 +12,10 @@ from collections import defaultdict
 import heapq
 
 
-def get_rescaled_coords_by_shape(shape_tuple, B):
+def get_rescaled_coords_by_shape(shape_tuple, device):
     # this computing process is very heavy and requires a lot of memory on cpu, so it is better to compute it only once and store it in the buffer (for each shape)
-    H, W, D = shape_tuple
-    all_coords = torch.stack(torch.meshgrid([torch.arange(H), torch.arange(W), torch.arange(D)]),
+    H, W, D, B = shape_tuple
+    all_coords = torch.stack(torch.meshgrid([torch.arange(H).to(device), torch.arange(W).to(device), torch.arange(D).to(device)]),
                              dim=-1)  # use cpu to avoid gpu memory overflow
     all_coords = all_coords.view(1, H, W, D, 3).expand(B, H, W, D,
                                                        3)  # [B, H, W, D, 3], generate the coords for each element in the batch
@@ -64,7 +64,7 @@ class SliceSampler(nn.Module):
         assert self.n_layers_each_view is not None or self.test_batch_size is not None, "n_layers_each_view or test_batch_size should be specified in the config"
         self.shape_freq_buffer_dict = defaultdict(int)
         self.shape_coords_buffer_dict = defaultdict(None)
-        self.buffer_max_size = config.get("buffer_max_size", 10)
+        self.buffer_max_size = config.get("buffer_max_size", 8)
 
     def sample(self, batch_shape):
         """
@@ -135,23 +135,25 @@ class SliceSampler(nn.Module):
         # first generate the re-scaled coordinates of the slices
         # then sample the feats according to the re-scaled coordinates, get the interpolation results of the feats for the sampled slices
         B, C, h, w, d = feats.shape
+        device = feats.device
         H, W, D = size    # image shape
         assert H % h == 0 and W % w == 0 and D % d == 0, f"image shape {size} should be divisible by the feats shape {feats.shape}"
         axial_indexes, coronal_indexes, sagittal_indexes = sampler_dict["axial_indexes"], sampler_dict["coronal_indexes"], sampler_dict["sagittal_indexes"]
 
-        if self.shape_freq_buffer_dict[(H, W, D)] == 0:
-            rescaled_coords = get_rescaled_coords_by_shape((H, W, D), B)
-            self.shape_freq_buffer_dict[(H, W, D)] += 1
+        if self.shape_freq_buffer_dict[(H, W, D, B, device)] == 0:
+            rescaled_coords = get_rescaled_coords_by_shape((H, W, D, B), device)
+            self.shape_freq_buffer_dict[(H, W, D, B, device)] += 1
             # when the freq is high but the coords is not stored yet, update the coords:
-            if (H, W, D) in heapq.nlargest(self.buffer_max_size, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get):
-                self.shape_coords_buffer_dict[(H, W, D)] = rescaled_coords
+            if (H, W, D, B, device) in heapq.nlargest(self.buffer_max_size, self.shape_freq_buffer_dict,
+                                                      key=self.shape_freq_buffer_dict.get):
+                self.shape_coords_buffer_dict[(H, W, D, B, device)] = rescaled_coords
                 # delete the previous coords in the buffer with the smallest freq
                 min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
-                if min_freq_shape != (H, W, D):
+                if min_freq_shape != (H, W, D, B, device):
                     del self.shape_coords_buffer_dict[min_freq_shape]
         else:
-            rescaled_coords = self.shape_coords_buffer_dict[(H, W, D)]
-            self.shape_freq_buffer_dict[(H, W, D)] += 1
+            rescaled_coords = self.shape_coords_buffer_dict[(H, W, D, B, device)]
+            self.shape_freq_buffer_dict[(H, W, D, B, device)] += 1
 
 
         _, [axial_rescaled_coords, coronal_rescaled_coords, sagittal_rescaled_coords] = (
@@ -181,11 +183,11 @@ class SliceSampler(nn.Module):
             random_axial_indexes, random_coronal_indexes, random_sagittal_indexes = axial_indexes, coronal_indexes, sagittal_indexes
         # use torch.gather to collect the corresponding slices
         axial_slice_tensor = torch.gather(feats, 2,
-                                       random_axial_indexes.view(B, 1, self.n_layers_each_view[0], 1, 1).expand(B, C, self.n_layers_each_view[0], W, D))
+                                       random_axial_indexes.view(B, 1, self.n_layers_each_view[0], 1, 1).expand(B, C, self.n_layers_each_view[0], W, D).to(feats.device))
         coronal_slice_tensor = torch.gather(feats, 3,
-                                        random_coronal_indexes.view(B, 1, 1, self.n_layers_each_view[1], 1).expand(B, C, H, self.n_layers_each_view[1], D))
+                                        random_coronal_indexes.view(B, 1, 1, self.n_layers_each_view[1], 1).expand(B, C, H, self.n_layers_each_view[1], D).to(feats.device))
         sagittal_slice_tensor = torch.gather(feats, 4,
-                                            random_sagittal_indexes.view(B, 1, 1, 1, self.n_layers_each_view[2]).expand(B, C, H, W, self.n_layers_each_view[2]))
+                                            random_sagittal_indexes.view(B, 1, 1, 1, self.n_layers_each_view[2]).expand(B, C, H, W, self.n_layers_each_view[2]).to(feats.device))
         # when reshaped, put the channel dim in the last
         if reshape:
             axial_slice_tensor = axial_slice_tensor.permute((0, 2, 3, 4, 1)).contiguous()
@@ -255,7 +257,7 @@ class Patch3DSampler(nn.Module):
 
         self.shape_freq_buffer_dict = defaultdict(int)
         self.shape_coords_buffer_dict = defaultdict(None)
-        self.buffer_max_size = config.get("buffer_max_size", 10)
+        self.buffer_max_size = config.get("buffer_max_size", 8)
 
     def sample(self, batch_shape):
         """
@@ -346,26 +348,27 @@ class Patch3DSampler(nn.Module):
         # first generate the re-scaled coordinates of the patches
         # then sample the feats according to the re-scaled coordinates, get the interpolation results of the feats for the sampled slices
         B, C, h, w, d = feats.shape
+        device = feats.device
         H, W, D = size  # image shape
         assert H % h == 0 and W % w == 0 and D % d == 0, f"image shape {size} should be divisible by the feats shape {feats.shape}"
 
         start_index = sampler_dict["start_index"]
         patch_size = sampler_dict["patch_size"]
 
-        if self.shape_freq_buffer_dict[(H, W, D)] == 0:
-            rescaled_coords = get_rescaled_coords_by_shape((H, W, D), B)
-            self.shape_freq_buffer_dict[(H, W, D)] += 1
+        if self.shape_freq_buffer_dict[(H, W, D, B, device)] == 0:
+            rescaled_coords = get_rescaled_coords_by_shape((H, W, D, B), device)
+            self.shape_freq_buffer_dict[(H, W, D, B, device)] += 1
             # when the freq is high but the coords is not stored yet, update the coords:
-            if (H, W, D) in heapq.nlargest(self.buffer_max_size, self.shape_freq_buffer_dict,
-                                           key=self.shape_freq_buffer_dict.get):
-                self.shape_coords_buffer_dict[(H, W, D)] = rescaled_coords
+            if (H, W, D, B, device) in heapq.nlargest(self.buffer_max_size, self.shape_freq_buffer_dict,
+                                              key=self.shape_freq_buffer_dict.get):
+                self.shape_coords_buffer_dict[(H, W, D, B, device)] = rescaled_coords
                 # delete the previous coords in the buffer with the smallest freq
                 min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
-                if min_freq_shape != (H, W, D):
+                if min_freq_shape != (H, W, D, B, device):
                     del self.shape_coords_buffer_dict[min_freq_shape]
         else:
-            rescaled_coords = self.shape_coords_buffer_dict[(H, W, D)]
-            self.shape_freq_buffer_dict[(H, W, D)] += 1
+            rescaled_coords = self.shape_coords_buffer_dict[(H, W, D, B, device)]
+            self.shape_freq_buffer_dict[(H, W, D, B, device)] += 1
 
         # sample patches first based on start_h/w/d
         sampled_patch_coords, _ = self.sampling_on_feats(rescaled_coords, patch_size, random=False, start_h=start_index[0], start_w=start_index[1], start_d=start_index[2], reshape=True)

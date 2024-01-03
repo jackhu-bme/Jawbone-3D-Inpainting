@@ -25,42 +25,33 @@ datamodule:
             segmentation_mask_json: segmentation_mask_list_tmp_raw.json
         transforms:
             train:
-              name: none
-              args:
-                ScaleIntensityRanged:
-                  a_min: -400.0
-                  a_max: 1647.0
-                  b_min: 0.0
-                  b_max: 1.0
-                DivisiblePadd:
-                  k: 32  # same as the patch size
-#                name: strong # strong, weak, none
-#                args:
-#                    ScaleIntensityRanged:
-#                        a_min: -400.0
-#                        a_max: 1647.0
-#                        b_min: 0.0
-#                        b_max: 1.0
-#                    DivisiblePadd:
-#                        k: 32  # same as the patch size
-#                    RandFlipd:
-#                        prob: 0.5
-#                        spatial_axis: 2  #todo: check the flip axis, whether is left-right flip
-#                    RandRotated:
-#                        range_x: 10 # todo: check the axis, check whether the range number is degree number
-#                        range_y: 30
-#                        range_z: 10
-#                        prob: 0.5
-#                    RandZoomd:
-#                        prob: 0.5
-#                        min_zoom: 0.9
-#                        max_zoom: 1.1
-#                    RandScaleIntensityd:
-#                        prob: 0.5
-#                        factors: 0.1
-#                    RandShiftIntensityd:
-#                        prob: 0.5
-#                        offsets: 0.1
+                name: strong # strong, weak, none
+                args:
+                    ScaleIntensityRanged:
+                        a_min: -400.0
+                        a_max: 1647.0
+                        b_min: 0.0
+                        b_max: 1.0
+                    DivisiblePadd:
+                        k: 32  # same as the patch size
+                    RandFlipd:
+                        prob: 0.5
+                        spatial_axis: 2  #todo: check the flip axis, whether is left-right flip
+                    RandRotated:
+                        range_x: 10 # todo: check the axis, check whether the range number is degree number
+                        range_y: 30
+                        range_z: 10
+                        prob: 0.5
+                    RandZoomd:
+                        prob: 0.5
+                        min_zoom: 0.9
+                        max_zoom: 1.1
+                    RandScaleIntensityd:
+                        prob: 0.5
+                        factors: 0.1
+                    RandShiftIntensityd:
+                        prob: 0.5
+                        offsets: 0.1
             val:
                 name: none
                 args:
@@ -126,7 +117,7 @@ model:
           - type: Patch3DSampler
             tag: patch
             patch_size: [ 48, 48, 48 ]
-        Prob_list: [ 0.99, 0.01 ]
+        Prob_list: [ 0.5, 0.5 ]
       testing:
         type: SliceSampler
         test_batch_size: 8 # tune according to the gpu memory
@@ -167,7 +158,7 @@ model:
         FeatureProcessor:
           use_mae_intensities: true
           FeatureAggregation: AllConcat # also support LastOnly, todo: support all concat with level embedding/ with level start/end token
-          PointAggregation: Interpolation # todo: support other aggregation methods, like concat the feature and distance
+          PointAggregation: Nearest # todo: support other aggregation methods, like concat the feature and distance
     MLPDecoder:
       type: SimpleMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
       in_channels: 1204 # 24 + 48 + 96 + 192 + 384 (multi-scale encoded) + 12 * 6(sin, cos) + 3(xyz) + 384(mae)
@@ -197,7 +188,7 @@ model:
       choose_slice_low_limit: 2
       # for 3d patch, we have 64 slices , with a low choosing ratio, still have enough slices to choose; but for 2d slice, we only have 2 slice, so we need a lower limit bound
       weights_path: './'
-      weight: 0.0
+      weight: 1.0
     fm:
       use_fm: False
       weight: 0.0

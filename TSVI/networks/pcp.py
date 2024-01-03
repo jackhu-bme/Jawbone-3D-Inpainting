@@ -9,7 +9,7 @@ IMAGENET_STD = torch.FloatTensor([0.229, 0.224, 0.225])[None, :, None, None]
 
 class ResNetPL(nn.Module):
     def __init__(self, weight=1, weights_path=None, arch_encoder='resnet50dilated', segmentation=True, choose_slice_ratio=1.0,
-                 choose_slice_low_limit=1):
+                 choose_slice_low_limit=1, combine=False, combine_infer_shape=(256, 256)):
         super().__init__()
         self.impl = ModelBuilder.get_encoder(weights_path=weights_path,
                                              arch_encoder=arch_encoder,
@@ -24,6 +24,9 @@ class ResNetPL(nn.Module):
 
         self.choose_slice_ratio = choose_slice_ratio
         self.choose_slice_low_limit = choose_slice_low_limit
+
+        self.combine = combine
+        self.combine_infer_shape = combine_infer_shape
 
     def forward(self, pred, target):
         # norm from 0~1
@@ -49,20 +52,23 @@ class ResNetPL(nn.Module):
         # return as a tuple
         return tuple(new_order)
 
-    def forward_slices(self, pred_slices, target_slices, slice_dim=None, convert_channels=True, force_ratio=None):
-        # shape: (B, C, H, W, D) , suitable for both slice data and the volume data (which is seen as slices from 3 views)
-        # slice_dim: the dimension to slice, 2 for H, 3 for W, 4 for D
+
+    def permute_slices(self, slices, total_dims=5, slice_dim=None):
         # permute the slice dim right after batch dim
         # then reshape to (B * slice_dim, C, h, w)
-        # return the outs and mid_feats
+        permute_params = self.gen_permute_params(total_dims=total_dims,
+                                                 slice_dim=slice_dim)  # todo: this implementation is ugly, find a better way
+        slices = slices.permute(permute_params)
+        B, n_slices, C, h, w = slices.shape
+        slices = slices.reshape(B * n_slices, C, h, w)
+        return slices
 
-        permute_params = self.gen_permute_params(total_dims=5, slice_dim=slice_dim)    # todo: this implementation is ugly, find a better way
-        pred_slices = pred_slices.permute(permute_params)
-        target_slices = target_slices.permute(permute_params)
+    def forward_slices(self, pred_slices, target_slices, convert_channels=True, force_ratio=None):
+        # shape: (B, C, H, W, D) , suitable for both slice data and the volume data (which is seen as slices from 3 views)
+        # slice_dim: the dimension to slice, 2 for H, 3 for W, 4 for D
+        # return the outs and mid_feats
         assert pred_slices.shape == target_slices.shape, "the shape of pred_slices and target_slices should be the same"
-        B, slice_dim, C, h, w = pred_slices.shape
-        pred_slices = pred_slices.reshape(-1, C, h, w)
-        target_slices = target_slices.reshape(-1, C, h, w)
+        _, C, h, w = pred_slices.shape
         # sample a subset of slices
         ratio = force_ratio if force_ratio is not None else self.choose_slice_ratio
         if ratio < 1.0:
@@ -81,15 +87,30 @@ class ResNetPL(nn.Module):
         return loss
 
 
-
-
-
-
-    def forward_slices_list(self, pred_slices_list, target_slices_list):
+    def forward_slices_list(self, pred_slices_list, target_slices_list, actual_slices=False):
         assert len(pred_slices_list) == 3 and len(target_slices_list) == 3, "the length of slices list should be 3, the 3 views of the 3D volume"
         # shape: (B, C, H, W, D)
         total_loss = 0.
-        for i, (pred_slices, target_slices) in enumerate(zip(pred_slices_list, target_slices_list)):
-            single_view_loss = self.forward_slices(pred_slices, target_slices, slice_dim=i + 2)
-            total_loss += single_view_loss
+        if self.combine:
+            pred_slices_combined, target_slices_combined = [], []
+            for i, (pred_slices, target_slices) in enumerate(zip(pred_slices_list, target_slices_list)):
+                pred_slices = self.permute_slices(pred_slices, slice_dim=i + 2)
+                if actual_slices:
+                    pred_slices = F.interpolate(pred_slices, size=self.combine_infer_shape, mode="bilinear")
+                target_slices = self.permute_slices(target_slices, slice_dim=i + 2)
+                if actual_slices:
+                    target_slices = F.interpolate(target_slices, size=self.combine_infer_shape, mode="bilinear")
+                pred_slices_combined.append(pred_slices)
+                target_slices_combined.append(target_slices)
+            # concat all the slices in dim 0
+            pred_slices_combined = torch.cat(pred_slices_combined, dim=0)
+            target_slices_combined = torch.cat(target_slices_combined, dim=0)
+            # forward
+            total_loss = self.forward_slices(pred_slices_combined, target_slices_combined)
+        else:
+            for i, (pred_slices, target_slices) in enumerate(zip(pred_slices_list, target_slices_list)):
+                pred_slices = self.permute_slices(pred_slices, slice_dim=i + 2)
+                target_slices = self.permute_slices(target_slices, slice_dim=i + 2)
+                single_view_loss = self.forward_slices(pred_slices, target_slices)
+                total_loss += single_view_loss / 3.
         return total_loss

@@ -141,6 +141,15 @@ class Inpaint3DModel(pl.LightningModule):
             permuted_mask_list.append(mask)
         return permuted_mask_list
 
+    @staticmethod
+    def check_if_actual_slices(sampler_dict):
+        sampler_type = sampler_dict["type"]
+        if sampler_type == "SliceSampler":
+            return True
+        elif sampler_type == "Patch3DSampler":
+            return False
+        else:
+            raise NotImplementedError
 
     def train_G(self, items):
         # the batch contained mae feature maps in items["mae_feats"]
@@ -171,7 +180,8 @@ class Inpaint3DModel(pl.LightningModule):
 
         # perceptual loss
         if self.loss_pcp is not None:
-            pcp_loss = self.loss_pcp.forward_slices_list(sampled_gen_img_list, sampled_image_list)
+            actual_slices = self.check_if_actual_slices(sampler_dict)
+            pcp_loss = self.loss_pcp.forward_slices_list(sampled_gen_img_list, sampled_image_list, actual_slices=actual_slices)
             loss_G_all += pcp_loss
             loss_dict['pcp'] = pcp_loss
 
@@ -242,7 +252,7 @@ class Inpaint3DModel(pl.LightningModule):
         return batch
 
 
-    def _sample(self, batch, ratio_tuple=(0.4, 0.6), sub_sample_size=1):
+    def _sample(self, batch, ratio_tuple=(0.5, ), sub_sample_size=1):
         """
         sample intermediate training results for visualization, use slice sampler as default
         :param batch: training batches
@@ -358,7 +368,6 @@ class Inpaint3DModel(pl.LightningModule):
 
         loss_dict = self.combine_g_d_loss_dict(loss_dict_g, loss_dict_d, log_dict_g, log_dict_d)
         train_loss_dict = add_prefix_to_keys(loss_dict, 'train/')
-
 
 
     def training_step(self, batch, batch_idx):

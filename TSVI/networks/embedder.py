@@ -1,5 +1,7 @@
 import torch
+import heapq
 
+from collections import defaultdict
 
 # todo: finish this after debugging the sampler and sampler_dict, use this to generate the coordinate embedding for each sampled point
 class FourierEmbedder:
@@ -7,6 +9,9 @@ class FourierEmbedder:
         super().__init__()
         self.config = config
         self.embed_fns = self.get_embed_fns()
+        self.shape_freq_buffer_dict = defaultdict(int)
+        self.shape_coords_buffer_dict = defaultdict(None)
+        self.buffer_max_size = config.get("buffer_max_size", 10)
 
     @staticmethod
     def create_single_fn(f_fn, freq):
@@ -26,6 +31,17 @@ class FourierEmbedder:
 
         return embed_fns
 
+    @staticmethod
+    def create_all_coords(shape):
+        H, W, D, B = shape
+        single_coords = torch.meshgrid([torch.linspace(-1., 1., steps=H),
+                                        torch.linspace(-1., 1., steps=W),
+                                        torch.linspace(-1., 1., steps=D)])  # use gpu to significantly speed up the loading of data embeddings
+        single_coords = torch.stack(single_coords, -1).permute((3, 0, 1, 2))  # [H, W, D, 3] -> [3, H, W, D]
+        all_coords = single_coords.unsqueeze(0).repeat([B, 1, 1, 1, 1])  # [B, c=3, H, W, D]
+        return all_coords
+
+
     def embed_batch_data(self, batch_shape, sampler_dict, device):
         # when having batch inputs, the input has the same shape across different data,
         # so embedding for single data is enough
@@ -33,11 +49,19 @@ class FourierEmbedder:
         # todo
         B, C, H, W, D = batch_shape
         sampler = sampler_dict["sampler_obj"]
-        single_coords = torch.meshgrid([torch.linspace(-1., 1., steps=H),
-                                     torch.linspace(-1., 1., steps=W),
-                                     torch.linspace(-1., 1., steps=D)])  # use gpu to significantly speed up the loading of data embeddings
-        single_coords = torch.stack(single_coords, -1).permute((3, 0, 1, 2))  # [H, W, D, 3] -> [3, H, W, D]
-        all_coords = single_coords.unsqueeze(0).repeat([B, 1, 1, 1, 1])  # [B, c=3, H, W, D]
+        if self.shape_freq_buffer_dict[(H, W, D, B)] == 0:
+            all_coords = self.create_all_coords((H, W, D, B))
+            self.shape_freq_buffer_dict[(H, W, D, B)] += 1
+            # when the freq is high but the coords is not stored yet, update the coords:
+            if (H, W, D, B) in heapq.nlargest(self.buffer_max_size, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get):
+                self.shape_coords_buffer_dict[(H, W, D, B)] = all_coords
+                # delete the previous coords in the buffer with the smallest freq
+                min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
+                if min_freq_shape != (H, W, D, B):
+                    del self.shape_coords_buffer_dict[min_freq_shape]
+        else:
+            all_coords = self.shape_coords_buffer_dict[(H, W, D, B)]
+            self.shape_freq_buffer_dict[(H, W, D, B)] += 1
         sampled_embeddings = sampler.sample_embedding(all_coords, sampler_dict, self.embed_fns, device)
         return sampled_embeddings
 

@@ -1,7 +1,7 @@
 datamodule:
     train:
         batch_size: 1
-        num_workers: 8
+        num_workers: 4
     val:
         batch_size: 1
         num_workers: 8
@@ -184,6 +184,8 @@ model:
       weight_missing: 1.0
       weight_known: 1.0
     pcp:
+      combine: True
+      combine_infer_shape: [256, 256]
       choose_slice_ratio: 0.2
       choose_slice_low_limit: 2
       # for 3d patch, we have 64 slices , with a low choosing ratio, still have enough slices to choose; but for 2d slice, we only have 2 slice, so we need a lower limit bound
