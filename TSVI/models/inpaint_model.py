@@ -81,11 +81,11 @@ class Inpaint3DModel(pl.LightningModule):
         self.adv_loss_config = self.loss_config['adv']
 
         # pcp loss
-        if self.loss_config.get("pcp", {"weight": 0})['weight'] > 0:
-            pcp_loss_config = self.loss_config['pcp'].copy()
-            self.loss_pcp = ResNetPL(**pcp_loss_config).to(self.device)
-        else:
-            self.loss_pcp = None
+        # if self.loss_config.get("pcp", {"weight": 0})['weight'] > 0:
+        pcp_loss_config = self.loss_config['pcp'].copy()
+        self.loss_pcp = ResNetPL(**pcp_loss_config).to(self.device)
+        # else:
+        #     self.loss_pcp = None
 
 
         self.g_opt_state = None
@@ -179,7 +179,7 @@ class Inpaint3DModel(pl.LightningModule):
         loss_dict['g_fake'] = adv_gen_loss
 
         # perceptual loss
-        if self.loss_pcp is not None:
+        if self.loss_config.get("pcp", {"weight": 0})['weight'] > 0:
             actual_slices = self.check_if_actual_slices(sampler_dict)
             pcp_loss = self.loss_pcp.forward_slices_list(sampled_gen_img_list, sampled_image_list, actual_slices=actual_slices)
             loss_G_all += pcp_loss
@@ -495,8 +495,10 @@ class Inpaint3DModel(pl.LightningModule):
         # pcp loss when splitting on each dim
         for dim in range(2, 5):
             with torch.no_grad():
+                gen_img_tmp = self.loss_pcp.permute_slices(gen_img, slice_dim=dim)
+                ori_img_tmp = self.loss_pcp.permute_slices(ori_img, slice_dim=dim)
                 # todo: support iterative pcp loss in the future, this can use more ratio of data with a more precise pcp loss estimate
-                pcp_loss = self.loss_pcp.forward_slices(gen_img, ori_img, slice_dim=dim, force_ratio=0.2)
+                pcp_loss = self.loss_pcp.forward_slices(gen_img_tmp, ori_img_tmp, convert_channels=True, force_ratio=1.,iterative=True)
                 metrics_dict[f'pcp_{dim - 2}'] = pcp_loss
         return metrics_dict
 
@@ -537,6 +539,11 @@ class Inpaint3DModel(pl.LightningModule):
         # note the use of function "post_process" here, the "a_min" and "a_max" parameters are the min and max of the image after the data transform, so looks like reversed!
         slice_list = [self.post_process(view_slice, a_min=b_min, a_max=b_max, b_min=a_min, b_max=a_max, clip=True) for view_slice in slice_list]
         return slice_list
+
+    def on_validation_epoch_start(self) -> None:
+        torch.cuda.empty_cache()
+        return super().on_validation_epoch_start()
+
 
     def validation_step(self, batch, batch_idx):
         batch = self.add_info_in_batch(batch)

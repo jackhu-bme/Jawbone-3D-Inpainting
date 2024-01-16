@@ -2,6 +2,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+
 from .ade20k import ModelBuilder
 
 IMAGENET_MEAN = torch.FloatTensor([0.485, 0.456, 0.406])[None, :, None, None]
@@ -9,7 +10,7 @@ IMAGENET_STD = torch.FloatTensor([0.229, 0.224, 0.225])[None, :, None, None]
 
 class ResNetPL(nn.Module):
     def __init__(self, weight=1, weights_path=None, arch_encoder='resnet50dilated', segmentation=True, choose_slice_ratio=1.0,
-                 choose_slice_low_limit=1, combine=False, combine_infer_shape=(256, 256)):
+                 choose_slice_low_limit=1, combine=False, combine_infer_shape=(256, 256), test_batch_size=None):
         super().__init__()
         self.impl = ModelBuilder.get_encoder(weights_path=weights_path,
                                              arch_encoder=arch_encoder,
@@ -27,6 +28,8 @@ class ResNetPL(nn.Module):
 
         self.combine = combine
         self.combine_infer_shape = combine_infer_shape
+
+        self.test_batch_size = test_batch_size
 
     def forward(self, pred, target):
         # norm from 0~1
@@ -63,7 +66,7 @@ class ResNetPL(nn.Module):
         slices = slices.reshape(B * n_slices, C, h, w)
         return slices
 
-    def forward_slices(self, pred_slices, target_slices, convert_channels=True, force_ratio=None):
+    def forward_slices(self, pred_slices, target_slices, convert_channels=True, force_ratio=None, iterative=False):
         # shape: (B, C, H, W, D) , suitable for both slice data and the volume data (which is seen as slices from 3 views)
         # slice_dim: the dimension to slice, 2 for H, 3 for W, 4 for D
         # return the outs and mid_feats
@@ -83,8 +86,23 @@ class ResNetPL(nn.Module):
                 # convert to 3 channels using repeat
                 pred_slices = pred_slices.repeat(1, 3, 1, 1)
                 target_slices = target_slices.repeat(1, 3, 1, 1)
-        loss = self.forward(pred_slices, target_slices)
+        if not iterative:
+            loss = self.forward(pred_slices, target_slices)
+        else:
+            batch_size = self.test_batch_size
+            # split into batches and forward one by one
+            num_slices = pred_slices.shape[0]
+            num_batches = num_slices // batch_size
+            if num_slices % batch_size != 0:
+                num_batches += 1
+            loss = 0.
+            for i in range(num_batches):
+                pred_slices_batch = pred_slices[i * batch_size: (i + 1) * batch_size]
+                target_slices_batch = target_slices[i * batch_size: (i + 1) * batch_size]
+                loss += self.forward(pred_slices_batch, target_slices_batch) * pred_slices_batch.shape[0]
+            loss /= num_batches
         return loss
+
 
 
     def forward_slices_list(self, pred_slices_list, target_slices_list, actual_slices=False):
