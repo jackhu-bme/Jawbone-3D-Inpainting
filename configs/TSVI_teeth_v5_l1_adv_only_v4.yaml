@@ -156,12 +156,13 @@ model:
         # num_layers: 3
         # layer_type: ffc_attn_layers  # 0 for the first version, next version will add support for ffc attn layers
         FeatureProcessor:
-          use_mae_intensities: true
-          FeatureAggregation: AllConcat # also support LastOnly, todo: support all concat with level embedding/ with level start/end token
+          use_mae_intensities: false
+          FeatureAggregation: LastConcat # also support LastOnly, todo: support all concat with level embedding/ with level start/end token
           PointAggregation: Nearest # todo: support other aggregation methods, like concat the feature and distance
     MLPDecoder:
       type: SimpleMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
-      in_channels: 1204 # 24 + 48 + 96 + 192 + 384 (multi-scale encoded) + 12 * 6(sin, cos) + 3(xyz) + 384(mae)
+#      in_channels: 1204 # 24 + 48 + 96 + 192 + 384 (multiscale encoded) + 12 * 6(sin, cos) + 3(xyz) + 384(mae) + 1, for ALLConcat feature processor in bottleneck with mae intensity
+      in_channels: 843 # 384 (multiscale encoded) + 12 * 6(sin, cos) + 3(xyz) + 384(mae), for LastConcat feature processor in bottleneck without mae intensity
       activation_type: ReLU
       out_activation_type: Sigmoid
       norm_type: BatchNorm
@@ -185,7 +186,7 @@ model:
       weight_known: 1.0
     pcp:
       test_batch_size: 8
-      combine: True
+      combine: False
       combine_infer_shape: [256, 256]
       choose_slice_ratio: 0.2
       choose_slice_low_limit: 2
@@ -227,7 +228,7 @@ model:
       ema_beta: 0.999
       ema_range: ['encoder']  # update encoder only
     # default use the slice sampler, sample slices from each view to show the inpainting results
-    sample_period: 50
+    sample_period: 200
   ValOptions:
     post_process:
       a_min: -400.0
@@ -241,7 +242,7 @@ trainer:
   fast_dev_run: true
   eval_epoch: 100  # sample more frequently but total validation is done less frequently
   ckpt_epoch: 10
-  logging_every: 1
+  logging_every: 10
   total_step: 100000
   train_precision: 32 # todo: 16-fixed in the future
 

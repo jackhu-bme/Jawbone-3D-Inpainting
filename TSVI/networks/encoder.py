@@ -260,6 +260,16 @@ class FeatureProcessor:
             aggregated_feats_multi_views = [torch.cat([aggregated_mae_feats_multi_views[i], aggregated_encoded_feats_multi_views_concat[i]], dim=1) for i in range(len(aggregated_mae_feats_multi_views))]
             if use_mae_intensities:
                 aggregated_feats_multi_views = [torch.cat([aggregated_feats_multi_views[i], sampled_mae_intensities[i]], dim=1) for i in range(len(aggregated_feats_multi_views))]
+        elif self.feature_aggregation_type == "LastConcat":
+            # concat the feats of the last scale in encoded_feats for each view
+            aggregated_encoded_feats_multi_views_concat = []
+            for i in range(len(aggregated_encoded_feats_multi_views[0])):
+                single_view_concat = aggregated_encoded_feats_multi_views[-1][i]
+                aggregated_encoded_feats_multi_views_concat.append(single_view_concat)
+            # concat the encoded feats with the mae feats
+            aggregated_feats_multi_views = [torch.cat([aggregated_mae_feats_multi_views[i], aggregated_encoded_feats_multi_views_concat[i]], dim=1) for i in range(len(aggregated_mae_feats_multi_views))]
+            if use_mae_intensities:
+                aggregated_feats_multi_views = [torch.cat([aggregated_feats_multi_views[i], sampled_mae_intensities[i]], dim=1) for i in range(len(aggregated_feats_multi_views))]
         else:
             raise NotImplementedError
         # concat the aggregated_feats_multi_view with the sampled_coord_embedding

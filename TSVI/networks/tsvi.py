@@ -1,5 +1,5 @@
 from .generator import TSVIGenerator
-from .discriminator import NLayer3DDiscriminator
+from .discriminator import NLayer3DDiscriminator, FFCNLayer3DDiscriminator
 from MAE3d.lib.models.mae3d import build_mae3d
 
 # todo: implement this function after debugging mae 3d
@@ -26,6 +26,8 @@ def create_generator(config):
 def create_discriminator(config):
     if config["type"] == "NLayerDisWith3DSupport":
         return NLayer3DDiscriminator(config)
+    elif config["type"] == "FFCNLayerDiscriminator":
+        return FFCNLayer3DDiscriminator(config)
     else:
         return NotImplementedError
 

@@ -2,6 +2,8 @@ import torch.nn as nn
 import numpy as np
 import torch
 
+from .ffc2d import FFCNLayerDiscriminator
+
 class NLayer3DDiscriminator(nn.Module):
     """
     Discriminator with 2D and 3D support
@@ -113,6 +115,76 @@ class NLayer3DDiscriminator(nn.Module):
 
 # todo: try more discriminators like the ffc n layer discriminator, adapt them to 3D
 # https://github.com/NiFangBaAGe/CoordFill/blob/5cbc8221a94416de35eba2baeb45b3cb77bc08fb/models/ffc.py
+
+
+class FFCNLayer3DDiscriminator(nn.Module):
+    """
+    Discriminator with 2D and 3D support
+    in fact, it is still as 2D slice discriminator, but when the input is 3D, it will be sliced into 2D slices from 3 views
+    then the 2D slices will be fed into the discriminator, gen the logit for each slice, and then the logit will be averaged
+    across different slices and views to get the final logit for the 3D volume
+    Note: the input channel is 4, 1 for original/synthesized image, 3 for coordinates from 3 views
+    """
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.D = self.create_discriminator()
+
+    def create_discriminator(self):
+        return FFCNLayerDiscriminator(self.config)
+
+    @staticmethod
+    def gen_permute_params(total_dims, slice_dim, save_dim_num=1):  # the fist dim (batch dim) be saved in the first place
+        all_dim_list = list(range(total_dims))  # [0, 1, 2, 3, 4]
+        dims_before_list = all_dim_list[save_dim_num: slice_dim]  # [1] for slice_dim = 2
+        dims_after_list = all_dim_list[slice_dim + 1:]  # [3, 4] for slice_dim = 2
+        new_order = list(range(save_dim_num)) + [slice_dim, ] + dims_before_list + dims_after_list  # [0, 2, 1, 3, 4]
+        # return as a tuple
+        return tuple(new_order)
+
+    def forward_simple(self, std_slices):
+        return self.D(std_slices)
+
+    def forward_slices(self, slices, coords=None, slice_dim=None):
+        # shape: (B, C, H, W, D) , suitable for both slice data and the volume data (which is seen as slices from 3 views)
+        # slice_dim: the dimension to slice, 2 for H, 3 for W, 4 for D
+        # permute the slice dim right after batch dim
+        # then reshape to (B * slice_dim, C, h, w)
+        # gen logit of each slice, outs: (B * slice_dim, C, h_6, w_6); mid_feats: [(B * slice_dim, C, h_i, w_i)] for i in range (1, 6)
+        # return the outs and mid_feats
+        if coords is not None:
+            slices = torch.cat([slices, coords], dim=1)
+        permute_params = self.gen_permute_params(total_dims=5, slice_dim=slice_dim)    # todo: this implementation is ugly, find a better way
+        slices = slices.permute(permute_params)
+        slices_permuted_shape = slices.shape
+        slices = slices.reshape(-1, slices_permuted_shape[2], slices_permuted_shape[3], slices_permuted_shape[4])
+        outs, mid_feats = self.forward_simple(slices)
+        return outs, mid_feats
+
+
+    def forward_list(self, slices_list, coords=None):
+        assert  len(slices_list) == 3, "the length of slices list should be 3, the 3 views of the 3D volume"
+        # shape: (B, C, H, W, D)
+        outs_list = []
+        mid_feats_list = []
+        for i, slices in enumerate(slices_list):
+            assert len(slices.shape) == 5, "the shape of slices should be (B, C, H, W, D)"
+            outs, mid_feats = self.forward_slices(slices, coords[i], slice_dim=i+2)
+            outs_list.append(outs)
+            mid_feats_list.append(mid_feats)
+        return outs_list, mid_feats_list
+
+
+    def forward(self, inputs, input_type="SliceSampler", coords=None):
+        # inputs: (B, C, H, W, D) tensor or a list of 3 tensors, each with shape (B, C, H, W, D)
+        # optional input_type: "SliceSampler" or "Patch3DSampler"
+        # the input type indicates the data shape type, but no sampling process is contained in discriminator
+        # the sampling process is done in the sampler, before fed into the discriminator
+        if input_type == "SliceSampler" or input_type == "Patch3DSampler":
+            assert isinstance(inputs, list) and len(inputs) == 3, "the input type should be a list of 3 tensors"
+            return self.forward_list(inputs, coords)
+        else:
+            raise NotImplementedError("the input type is not supported")
 
 
 
