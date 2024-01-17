@@ -119,8 +119,8 @@ def discriminator_fake_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=
     else:
         raise NotImplementedError("the type of discriminator fake loss is not supported")
     for discr_fake_pred, mask in zip(discr_fake_pred_list, mask_list):
+        fake_loss = dis_f(discr_fake_pred)
         if not configs['use_unmasked_for_discr'] or configs['mask_as_fake_target']:
-            fake_loss = dis_f(discr_fake_pred)
             # == if masked region should be treated differently
             mask = interpolate_mask(mask, discr_fake_pred.shape[-2:], configs['allow_scale_mask'], configs['mask_scale_mode'])
             # use_unmasked_for_discr=False only makes sense for fakes;
@@ -128,7 +128,7 @@ def discriminator_fake_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=
             fake_loss = fake_loss * mask
             if configs['mask_as_fake_target']:
                 fake_loss = fake_loss + (1 - mask) * F.softplus(-discr_fake_pred)
-            fake_loss_total += fake_loss.mean() * configs['weight']
+        fake_loss_total += fake_loss.mean() * configs['weight']
     return fake_loss_total
 
 
