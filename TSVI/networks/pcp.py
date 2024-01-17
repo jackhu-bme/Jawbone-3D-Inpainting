@@ -31,7 +31,7 @@ class ResNetPL(nn.Module):
 
         self.test_batch_size = test_batch_size
 
-    def forward(self, pred, target):
+    def forward(self, pred, target, cal_metrics=False):
         # norm from 0~1
         pred, target = torch.clamp(pred, 0, 1), torch.clamp(target, 0, 1)
         pred = (pred - IMAGENET_MEAN.to(pred)) / IMAGENET_STD.to(pred)
@@ -42,7 +42,9 @@ class ResNetPL(nn.Module):
 
         result = torch.stack([F.mse_loss(cur_pred, cur_target)
                               for cur_pred, cur_target
-                              in zip(pred_feats, target_feats)]).sum() * self.weight
+                              in zip(pred_feats, target_feats)]).sum()
+        if not cal_metrics:
+            result *= self.weight
         return result
 
     @staticmethod
@@ -66,7 +68,7 @@ class ResNetPL(nn.Module):
         slices = slices.reshape(B * n_slices, C, h, w)
         return slices
 
-    def forward_slices(self, pred_slices, target_slices, convert_channels=True, force_ratio=None, iterative=False):
+    def forward_slices(self, pred_slices, target_slices, convert_channels=True, force_ratio=None, iterative=False, cal_metrics=False):
         # shape: (B, C, H, W, D) , suitable for both slice data and the volume data (which is seen as slices from 3 views)
         # slice_dim: the dimension to slice, 2 for H, 3 for W, 4 for D
         # return the outs and mid_feats
@@ -87,7 +89,7 @@ class ResNetPL(nn.Module):
                 pred_slices = pred_slices.repeat(1, 3, 1, 1)
                 target_slices = target_slices.repeat(1, 3, 1, 1)
         if not iterative:
-            loss = self.forward(pred_slices, target_slices)
+            loss = self.forward(pred_slices, target_slices, cal_metrics=cal_metrics)
         else:
             batch_size = self.test_batch_size
             # split into batches and forward one by one
@@ -99,7 +101,7 @@ class ResNetPL(nn.Module):
             for i in range(num_batches):
                 pred_slices_batch = pred_slices[i * batch_size: (i + 1) * batch_size]
                 target_slices_batch = target_slices[i * batch_size: (i + 1) * batch_size]
-                loss += self.forward(pred_slices_batch, target_slices_batch) * pred_slices_batch.shape[0]
+                loss += self.forward(pred_slices_batch, target_slices_batch, cal_metrics=cal_metrics) * pred_slices_batch.shape[0]
             loss /= num_batches
         return loss
 

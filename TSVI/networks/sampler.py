@@ -147,10 +147,11 @@ class SliceSampler(nn.Module):
             if (H, W, D, B, device) in heapq.nlargest(self.buffer_max_size, self.shape_freq_buffer_dict,
                                                       key=self.shape_freq_buffer_dict.get):
                 self.shape_coords_buffer_dict[(H, W, D, B, device)] = rescaled_coords
-                # delete the previous coords in the buffer with the smallest freq
-                min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
-                if min_freq_shape != (H, W, D, B, device):
-                    del self.shape_coords_buffer_dict[min_freq_shape]
+                # delete the previous coords in the buffer with the smallest freq if the buffer is full
+                if len(self.shape_freq_buffer_dict) > self.buffer_max_size:
+                    min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
+                    if min_freq_shape != (H, W, D, B, device):
+                        del self.shape_coords_buffer_dict[min_freq_shape]
         else:
             rescaled_coords = self.shape_coords_buffer_dict[(H, W, D, B, device)]
             self.shape_freq_buffer_dict[(H, W, D, B, device)] += 1
@@ -362,10 +363,11 @@ class Patch3DSampler(nn.Module):
             if (H, W, D, B, device) in heapq.nlargest(self.buffer_max_size, self.shape_freq_buffer_dict,
                                               key=self.shape_freq_buffer_dict.get):
                 self.shape_coords_buffer_dict[(H, W, D, B, device)] = rescaled_coords
-                # delete the previous coords in the buffer with the smallest freq
-                min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
-                if min_freq_shape != (H, W, D, B, device):
-                    del self.shape_coords_buffer_dict[min_freq_shape]
+                # delete the previous coords in the buffer with the smallest freq if the buffer is full
+                if len(self.shape_freq_buffer_dict) > self.buffer_max_size:
+                    min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
+                    if min_freq_shape != (H, W, D, B, device):
+                        del self.shape_coords_buffer_dict[min_freq_shape]
         else:
             rescaled_coords = self.shape_coords_buffer_dict[(H, W, D, B, device)]
             self.shape_freq_buffer_dict[(H, W, D, B, device)] += 1

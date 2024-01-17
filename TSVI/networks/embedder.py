@@ -55,10 +55,11 @@ class FourierEmbedder:
             # when the freq is high but the coords is not stored yet, update the coords:
             if (H, W, D, B) in heapq.nlargest(self.buffer_max_size, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get):
                 self.shape_coords_buffer_dict[(H, W, D, B)] = all_coords
-                # delete the previous coords in the buffer with the smallest freq
-                min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
-                if min_freq_shape != (H, W, D, B):
-                    del self.shape_coords_buffer_dict[min_freq_shape]
+                # delete the previous coords in the buffer with the smallest freq if the buffer is full
+                if len(self.shape_freq_buffer_dict) > self.buffer_max_size:
+                    min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
+                    if min_freq_shape != (H, W, D, B):
+                        del self.shape_coords_buffer_dict[min_freq_shape]
         else:
             all_coords = self.shape_coords_buffer_dict[(H, W, D, B)]
             self.shape_freq_buffer_dict[(H, W, D, B)] += 1
