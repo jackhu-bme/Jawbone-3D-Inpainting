@@ -117,10 +117,10 @@ model:
           - type: Patch3DSampler
             tag: patch
             patch_size: [ 48, 48, 48 ]
-        Prob_list: [ 0.5, 0.5 ]
+        Prob_list: [ 1.0, 0.0 ]
       testing:
         type: SliceSampler
-        test_batch_size: 8 # tune according to the gpu memory
+        test_batch_size: 4 # tune according to the gpu memory
     CoordEmbedder:
       type: FourierEmbedder
       max_freq_log2: 11
@@ -157,11 +157,12 @@ model:
         # layer_type: ffc_attn_layers  # 0 for the first version, next version will add support for ffc attn layers
         FeatureProcessor:
           use_mae_intensities: true
-          FeatureAggregation: AllConcat # also support LastOnly, todo: support all concat with level embedding/ with level start/end token
+          FeatureAggregation: LastConcat # also support LastOnly, todo: support all concat with level embedding/ with level start/end token
           PointAggregation: Nearest # todo: support other aggregation methods, like concat the feature and distance
     MLPDecoder:
       type: SimpleMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
-      in_channels: 1204 # 24 + 48 + 96 + 192 + 384 (multi-scale encoded) + 12 * 6(sin, cos) + 3(xyz) + 384(mae)
+#      in_channels: 1204 # 24 + 48 + 96 + 192 + 384 (multiscale encoded) + 12 * 6(sin, cos) + 3(xyz) + 384(mae) + 1, for ALLConcat feature processor in bottleneck with mae intensity
+      in_channels: 844 # 384 (multiscale encoded) + 12 * 6(sin, cos) + 3(xyz) + 384(mae) + 1, for LastConcat feature processor in bottleneck with mae intensity
       activation_type: ReLU
       out_activation_type: Sigmoid
       norm_type: BatchNorm
@@ -184,22 +185,23 @@ model:
       weight_missing: 1.0
       weight_known: 1.0
     pcp:
-      combine: True
-      combine_infer_shape: [ 256, 256 ]
+      test_batch_size: 8
+      combine: False
+      combine_infer_shape: [256, 256]
       choose_slice_ratio: 0.2
       choose_slice_low_limit: 2
       # for 3d patch, we have 64 slices , with a low choosing ratio, still have enough slices to choose; but for 2d slice, we only have 2 slice, so we need a lower limit bound
       weights_path: './'
-      weight: 1.0
+      weight: 0.0
     fm:
       use_fm: False
-      weight: 0.0
+      weight: 10.0
     adv:
       use_adv: True
       type: softplus # todo: support more type, like lsgan
-      weight: 0.0
-      gp_coef: 0.1
-      mask_as_fake_target: true # false for single D logits
+      weight: 1.0
+      gp_coef: 10.0
+      mask_as_fake_target: false # false for single D logits
       allow_scale_mask: true
       extra_mask_weight_for_gen: 0.0
       use_unmasked_for_gen: true
@@ -212,21 +214,21 @@ model:
     decay_steps: [ 60000, 70000, 80000 ]
     decay_rate: 0.5
     g_opt:
-      lr: 1.0e-3
+      lr: 1.0
       beta1: 0.9
       beta2: 0.999
     d_opt:
-      lr: 1.0e-4
+      lr: 1.0
       beta1: 0.9
       beta2: 0.999
   Options:
     ema:
       use_ema: false # store the ema parameters
       ema_update: true  # update back the G using ema
-      ema_beta: 0.95
+      ema_beta: 0.999
       ema_range: ['encoder']  # update encoder only
     # default use the slice sampler, sample slices from each view to show the inpainting results
-    sample_period: 10
+    sample_period: 200
   ValOptions:
     post_process:
       a_min: -400.0
@@ -240,7 +242,7 @@ trainer:
   fast_dev_run: true
   eval_epoch: 100  # sample more frequently but total validation is done less frequently
   ckpt_epoch: 10
-  logging_every: 1
+  logging_every: 10
   total_step: 100000
   train_precision: 32 # todo: 16-fixed in the future
 
