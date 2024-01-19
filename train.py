@@ -16,7 +16,7 @@ import random
 
 
 def main(args, config):
-    ckpt_callback = ModelCheckpoint(f'ckpts/{args.exp_name}/models', every_n_epochs=config['trainer']['ckpt_epoch'])
+    ckpt_callback = ModelCheckpoint(f'ckpts/{args.exp_name}/models', every_n_epochs=config['trainer']['ckpt_epoch'], save_top_k=-1)
     bar_callback = RichProgressBar(refresh_rate=1)
 
     save_log_dir = config["env"]["save_log_dir"]

@@ -41,6 +41,11 @@ def generator_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=None, con
         return fake_loss.mean() * configs['weight']
     if configs["type"] == "softplus":
         dis_f = F.softplus
+    elif configs["type"] == "lsgan":
+        def ls_gen(logits):
+            criterion = torch.nn.MSELoss()
+            return criterion(logits, torch.ones_like(logits))
+        dis_f = ls_gen
     else:
         raise NotImplementedError
     fake_loss_total = 0.
@@ -93,17 +98,26 @@ def make_r1_gp(discr_real_pred, real_batch):
     return grad_penalty
 
 def discriminator_real_loss(real_batch_list, discr_real_pred_list, gp_coef, do_GP=True, configs=None):
-    def discriminator_real_loss_single(real_batch, discr_real_pred, gp_coef, do_GP=True):
-        real_loss = F.softplus(-discr_real_pred).mean()
+    def discriminator_real_loss_single(real_batch, discr_real_pred, gp_coef, do_GP=True, dis_f=F.softplus):
+        real_loss = dis_f(-discr_real_pred).mean()
         if do_GP:
             grad_penalty_single = (make_r1_gp(discr_real_pred, real_batch) * gp_coef).mean()
         else:
             grad_penalty_single = 0
         return real_loss, grad_penalty_single
+    if configs["type"] == "softplus":
+        dis_f_real = F.softplus
+    elif configs["type"] == "lsgan":
+        def ls_dis_real(logits):
+            criterion = torch.nn.MSELoss()
+            return criterion(logits, torch.ones_like(logits))
+        dis_f_real = ls_dis_real
+    else:
+        raise NotImplementedError("the type of discriminator real loss is not supported")
     loss_total = 0.
     grad_penalty_total = 0.
     for real_batch, discr_real_pred in zip(real_batch_list, discr_real_pred_list):
-        real_loss, grad_penalty = discriminator_real_loss_single(real_batch, discr_real_pred, gp_coef, do_GP)
+        real_loss, grad_penalty = discriminator_real_loss_single(real_batch, discr_real_pred, gp_coef, do_GP, dis_f_real)
         loss_total += real_loss * configs['weight']
         grad_penalty_total += grad_penalty * configs['weight']  # the total weight for gp: gp_coef * weight actually!
     return loss_total, grad_penalty_total
@@ -115,11 +129,21 @@ def discriminator_fake_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=
     # todo: add these configs in the config
     fake_loss_total = 0.
     if configs["type"] == "softplus":
-        dis_f = F.softplus
+        dis_f_fake = F.softplus
+        dis_f_real = lambda x: F.softplus(-x)
+    elif configs["type"] == "lsgan":
+        def ls_dis_fake(logits):
+            criterion = torch.nn.MSELoss()
+            return criterion(logits, torch.zeros_like(logits))
+        def ls_dis_real(logits):
+            criterion = torch.nn.MSELoss()
+            return criterion(logits, torch.ones_like(logits))
+        dis_f_fake = ls_dis_fake
+        dis_f_real = ls_dis_real
     else:
         raise NotImplementedError("the type of discriminator fake loss is not supported")
     for discr_fake_pred, mask in zip(discr_fake_pred_list, mask_list):
-        fake_loss = dis_f(discr_fake_pred)
+        fake_loss = dis_f_fake(discr_fake_pred)
         if not configs['use_unmasked_for_discr'] or configs['mask_as_fake_target']:
             # == if masked region should be treated differently
             mask = interpolate_mask(mask, discr_fake_pred.shape[-2:], configs['allow_scale_mask'], configs['mask_scale_mode'])
@@ -127,7 +151,7 @@ def discriminator_fake_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=
             # for reals there is no difference between two regions
             fake_loss = fake_loss * mask
             if configs['mask_as_fake_target']:
-                fake_loss = fake_loss + (1 - mask) * F.softplus(-discr_fake_pred)
+                fake_loss = fake_loss + (1 - mask) * dis_f_real(-discr_fake_pred)
         fake_loss_total += fake_loss.mean() * configs['weight']
     return fake_loss_total
 
