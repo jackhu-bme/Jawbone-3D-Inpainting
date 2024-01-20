@@ -56,6 +56,7 @@ class Inpaint3DModel(pl.LightningModule):
         self.G_ema = None
         self.D = model_dict["discriminator"]
         self.config = config["model"]
+        self.return_list = getattr(self.D, "use_spectral_norm", False) and self.config["Discriminator"]["return_list"]  # when use the spectral norm, the loss are backward one by one
         self.mae_config = self.config["PretrainedMAE3D"]
         self.out_path = out_path
         self.sample_path = os.path.join(self.out_path, "samples")
@@ -207,7 +208,7 @@ class Inpaint3DModel(pl.LightningModule):
         return loss_G_all, loss_dict, log_dict_g
 
 
-    def train_D(self, items, do_GP=True):
+    def train_D(self, items, do_GP=True, return_list=False):
         log_dict_d = {} # todo: add more log info in the future
         for sampled_image in self.sampled_image_list:
             sampled_image.requires_grad_(do_GP)
@@ -221,6 +222,9 @@ class Inpaint3DModel(pl.LightningModule):
         if do_GP:
             grad_penalty = grad_penalty * self.loss_config["Options"]["D_reg_interval"]
             loss_dict['gp'] = grad_penalty
+        if return_list:
+            loss_D_list = [dis_real_loss, dis_fake_loss, grad_penalty]
+            return loss_D_list, loss_dict, log_dict_d
         loss_D_all = dis_real_loss + dis_fake_loss + grad_penalty
         return loss_D_all, loss_dict, log_dict_d
 
@@ -409,14 +413,21 @@ class Inpaint3DModel(pl.LightningModule):
         self.G.requires_grad_(False)
         self.D.requires_grad_(True)
         # processing 1 or multiple layers in train_D
-        loss_d, loss_dict_d, log_dict_d = self.train_D(batch)
+        loss_d, loss_dict_d, log_dict_d = self.train_D(batch, return_list=self.return_list)
 
         # how did the pl know the loss_d should use d_opt to optimize? not g_opt?
         # my guess: when config the optimizer, the parameter is given, self.manual_backward, only the d can be optimized when calculating the loss_d
-        d_opt.zero_grad()
-        self.manual_backward(loss_d)
-        d_opt.step()
-        d_sch.step()
+        if not self.return_list:
+            d_opt.zero_grad()
+            self.manual_backward(loss_d)
+            d_opt.step()
+            d_sch.step()
+        else:
+            d_opt.zero_grad()
+            for loss_d_i in loss_d:
+                self.manual_backward(loss_d_i)
+            d_opt.step()
+            d_sch.step()
 
         loss_dict = self.combine_g_d_loss_dict(loss_dict_g, loss_dict_d, log_dict_g, log_dict_d)
         train_loss_dict = add_prefix_to_keys(loss_dict, 'train/')

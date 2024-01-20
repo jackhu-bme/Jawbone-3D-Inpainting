@@ -4,6 +4,45 @@ import torch
 
 from .ffc2d import FFCNLayerDiscriminator
 
+
+def spectral_norm(module, mode=True):
+    if mode:
+        return nn.utils.spectral_norm(module)
+
+    return module
+
+def create_norm_layer_2d(norm_type, out_channels):
+    if norm_type == "BatchNorm2D":
+        return nn.BatchNorm2d(out_channels)
+    elif norm_type == "SpectralNorm2D":
+        return nn.Identity() # this will enable the spectral norm in the Conv class, here just need to add Identity
+    elif norm_type == "BN+SN":
+        return nn.BatchNorm2d(out_channels)
+    else:
+        raise NotImplementedError
+
+
+class Conv2d(nn.Module):
+    def __init__(self, in_channels, out_channels, kernel_size=3, stride=1, padding=1, transpose=False,
+                 use_spectral_norm=False):
+        super(Conv2d, self).__init__()
+        self.out_channels = out_channels
+        if transpose:
+            self.conv = nn.ConvTranspose2d(in_channels, out_channels,
+                                           kernel_size=kernel_size, stride=stride,
+                                           padding=padding, bias=not use_spectral_norm)
+        else:
+            self.conv = nn.Conv2d(in_channels, out_channels,
+                                  kernel_size=kernel_size, stride=stride,
+                                  padding=padding, bias=not use_spectral_norm)
+        if use_spectral_norm:
+            self.conv = spectral_norm(self.conv)
+
+    def forward(self, x):
+        return self.conv(x)
+
+
+
 class NLayer3DDiscriminator(nn.Module):
     """
     Discriminator with 2D and 3D support
@@ -15,12 +54,21 @@ class NLayer3DDiscriminator(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
+        self.use_coords = config.get("use_coords", True)
+        self.use_coord_embeddings = config.get("use_coord_embeddings", True)
+        self.norm_type = config.get("norm_type", "BatchNorm2D")
+        self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm2D", "BN+SN"])
         self.D = self.create_discriminator()
+
 
     def create_discriminator(self):
         # the
         kernel_size = self.config["kernel_size"]
+        init_kernel_size = self.config.get("init_kernel_size", None)
+        if init_kernel_size is None:
+            init_kernel_size = kernel_size
         pad_size = int(np.ceil((kernel_size - 1.0) / 2))
+        init_pad_size = int(np.ceil((init_kernel_size - 1.0) / 2))
         in_channels = self.config["in_channels"]
         middle_start_channels = self.config["middle_start_channels"]
         out_channels = self.config["out_channels"]
@@ -28,21 +76,23 @@ class NLayer3DDiscriminator(nn.Module):
         layers = []
         # first layer
         layer = nn.Sequential(
-            nn.Conv2d(in_channels=in_channels, out_channels=middle_start_channels, kernel_size=kernel_size, stride=2, padding=pad_size),
+            Conv2d(in_channels=in_channels, out_channels=middle_start_channels, kernel_size=init_kernel_size, stride=2, padding=init_pad_size, use_spectral_norm=self.use_spectral_norm),
+            create_norm_layer_2d(self.norm_type, middle_start_channels),
             nn.LeakyReLU(0.2, inplace=True),
         )
         layers.append(layer)
         # middle layer
         for i in range(n_layers):
             layer = nn.Sequential(
-                nn.Conv2d(in_channels=middle_start_channels * 2**i, out_channels=middle_start_channels * 2**(i+1), kernel_size=kernel_size, stride=2, padding=pad_size),
-                nn.BatchNorm2d(middle_start_channels * 2**(i+1)),
+                Conv2d(in_channels=middle_start_channels * 2**i, out_channels=middle_start_channels * 2**(i+1), kernel_size=kernel_size, stride=2, padding=pad_size, use_spectral_norm=self.use_spectral_norm),
+                create_norm_layer_2d(self.norm_type, middle_start_channels * 2**(i+1)),
+                # nn.BatchNorm2d(middle_start_channels * 2**(i+1)),
                 nn.LeakyReLU(0.2, inplace=True),
             )
             layers.append(layer)
         # last layer
         layer = nn.Sequential(
-            nn.Conv2d(in_channels=middle_start_channels * 2**n_layers, out_channels=out_channels, kernel_size=kernel_size, stride=1, padding=pad_size),
+            Conv2d(in_channels=middle_start_channels * 2**n_layers, out_channels=out_channels, kernel_size=kernel_size, stride=1, padding=pad_size, use_spectral_norm=self.use_spectral_norm),
         )
         layers.append(layer)
         return nn.Sequential(*layers)
@@ -78,7 +128,9 @@ class NLayer3DDiscriminator(nn.Module):
         # then reshape to (B * slice_dim, C, h, w)
         # gen logit of each slice, outs: (B * slice_dim, C, h_6, w_6); mid_feats: [(B * slice_dim, C, h_i, w_i)] for i in range (1, 6)
         # return the outs and mid_feats
-        if coords is not None:
+        if coords is not None and self.use_coords:
+            if not self.use_coord_embeddings:
+                coords = coords[:, :3]  # only use the first 3 coords, not the embeddings
             slices = torch.cat([slices, coords], dim=1)
         permute_params = self.gen_permute_params(total_dims=5, slice_dim=slice_dim)    # todo: this implementation is ugly, find a better way
         slices = slices.permute(permute_params)

@@ -150,7 +150,7 @@ class ConvDownSampleWithMAE(nn.Module):
         block = nn.Sequential(
             nn.ReflectionPad3d(3),
             Conv(in_channels=config["in_channels"], out_channels=out_channels, kernel_size=7, stride=2, padding=0, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),
-            # currently using kernel_size=7 (padding=3), if need to consume less GPU memory, can change to kernel_size=5  (padding=2) / 3 (padding=1)
+            # currently using kernel_size=7 (padding=3), if you need to consume less GPU memory, can change to kernel_size=5  (padding=2) / 3 (padding=1)
             # when using kernel size=7 might be too huge for the first layer, so need to tune this in the future
             # when batch_size=4, this consumes 23G(peak) 8G(final) GPU memory for this layer simple (precision of torch: float32)
             # only this layer cost
@@ -268,6 +268,11 @@ class FeatureProcessor:
                 aggregated_encoded_feats_multi_views_concat.append(single_view_concat)
             # concat the encoded feats with the mae feats
             aggregated_feats_multi_views = [torch.cat([aggregated_mae_feats_multi_views[i], aggregated_encoded_feats_multi_views_concat[i]], dim=1) for i in range(len(aggregated_mae_feats_multi_views))]
+            if use_mae_intensities:
+                aggregated_feats_multi_views = [torch.cat([aggregated_feats_multi_views[i], sampled_mae_intensities[i]], dim=1) for i in range(len(aggregated_feats_multi_views))]
+        elif self.feature_aggregation_type == "EndOnly":
+            # only use the aggregated mae feats for each view
+            aggregated_feats_multi_views = aggregated_mae_feats_multi_views
             if use_mae_intensities:
                 aggregated_feats_multi_views = [torch.cat([aggregated_feats_multi_views[i], sampled_mae_intensities[i]], dim=1) for i in range(len(aggregated_feats_multi_views))]
         else:

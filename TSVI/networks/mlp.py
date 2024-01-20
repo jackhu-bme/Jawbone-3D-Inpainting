@@ -7,12 +7,16 @@ class SimpleMLP(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
+        self.norm_feats = self.config.get("norm_feats", False)
         self.mlp = self.create_mlp()
 
     def create_mlp(self):
         in_channels = self.config["in_channels"]
         middle_channels = self.config["middle_channels"]
         layers = []
+        # pre-norm the input features
+        if self.norm_feats:
+            layers.append(self.create_norm_layer(self.config["norm_type"], in_channels))
         # first layer
         layer_0 = nn.Sequential(
             nn.Linear(in_channels, middle_channels),
@@ -35,6 +39,8 @@ class SimpleMLP(nn.Module):
             layer_last = nn.Sequential(linear_last, nn.Sigmoid())
         elif self.config["out_activation_type"] == "none":
             layer_last = linear_last
+        elif self.config["out_activation_type"] == "LeakyReLU":
+            layer_last = nn.Sequential(linear_last, nn.LeakyReLU(0.2, True))
         else:
             raise NotImplementedError
         layers.append(layer_last)

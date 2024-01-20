@@ -28,8 +28,8 @@ def generator_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=None, con
     :param :
     :return:
     """
-    def generator_loss_single(discr_fake_pred: torch.Tensor, dis_f=F.softplus, mask=None, configs=None):
-        fake_loss = dis_f(-discr_fake_pred)
+    def generator_loss_single(discr_fake_pred: torch.Tensor, dis_f_gen=lambda x: F.softplus(-x), mask=None, configs=None):
+        fake_loss = dis_f_gen(discr_fake_pred)
         # == if masked region should be treated differently
         if (configs['mask_as_fake_target'] and configs['extra_mask_weight_for_gen'] > 0) or not configs['use_unmasked_for_gen']:
             mask = interpolate_mask(mask, discr_fake_pred.shape[-2:], configs['allow_scale_mask'], configs['mask_scale_mode'])
@@ -40,17 +40,17 @@ def generator_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=None, con
                 fake_loss = fake_loss * pixel_weights
         return fake_loss.mean() * configs['weight']
     if configs["type"] == "softplus":
-        dis_f = F.softplus
+        dis_f_gen = lambda x: F.softplus(-x)
     elif configs["type"] == "lsgan":
         def ls_gen(logits):
-            criterion = torch.nn.MSELoss()
+            criterion = torch.nn.MSELoss(reduction='none')
             return criterion(logits, torch.ones_like(logits))
-        dis_f = ls_gen
+        dis_f_gen = ls_gen
     else:
         raise NotImplementedError
     fake_loss_total = 0.
     for discr_fake_pred, mask in zip(discr_fake_pred_list, mask_list):
-        fake_loss_single = generator_loss_single(discr_fake_pred, dis_f, mask, configs)
+        fake_loss_single = generator_loss_single(discr_fake_pred, dis_f_gen, mask, configs)
         fake_loss_total += fake_loss_single
     return fake_loss_total
 
@@ -89,7 +89,7 @@ def feature_matching_loss(fake_features_list, target_features_list, mask_list=No
 
 def make_r1_gp(discr_real_pred, real_batch):
     if torch.is_grad_enabled():
-        grad_real = torch.autograd.grad(outputs=discr_real_pred.sum(), inputs=real_batch, create_graph=True)[0]
+        grad_real = torch.autograd.grad(outputs=discr_real_pred.sum(), inputs=real_batch, create_graph=True, retain_graph=True)[0]
         grad_penalty = (grad_real.reshape(grad_real.shape[0], -1).norm(2, dim=1) ** 2).mean()
     else:
         grad_penalty = 0
@@ -98,18 +98,18 @@ def make_r1_gp(discr_real_pred, real_batch):
     return grad_penalty
 
 def discriminator_real_loss(real_batch_list, discr_real_pred_list, gp_coef, do_GP=True, configs=None):
-    def discriminator_real_loss_single(real_batch, discr_real_pred, gp_coef, do_GP=True, dis_f=F.softplus):
-        real_loss = dis_f(-discr_real_pred).mean()
+    def discriminator_real_loss_single(real_batch, discr_real_pred, gp_coef, do_GP=True, dis_f_real=lambda x: F.softplus(-x)):
+        real_loss = dis_f_real(discr_real_pred).mean()
         if do_GP:
             grad_penalty_single = (make_r1_gp(discr_real_pred, real_batch) * gp_coef).mean()
         else:
             grad_penalty_single = 0
         return real_loss, grad_penalty_single
     if configs["type"] == "softplus":
-        dis_f_real = F.softplus
+        dis_f_real = lambda x: F.softplus(-x)
     elif configs["type"] == "lsgan":
         def ls_dis_real(logits):
-            criterion = torch.nn.MSELoss()
+            criterion = torch.nn.MSELoss(reduction='none')
             return criterion(logits, torch.ones_like(logits))
         dis_f_real = ls_dis_real
     else:
@@ -133,10 +133,10 @@ def discriminator_fake_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=
         dis_f_real = lambda x: F.softplus(-x)
     elif configs["type"] == "lsgan":
         def ls_dis_fake(logits):
-            criterion = torch.nn.MSELoss()
+            criterion = torch.nn.MSELoss(reduction='none')
             return criterion(logits, torch.zeros_like(logits))
         def ls_dis_real(logits):
-            criterion = torch.nn.MSELoss()
+            criterion = torch.nn.MSELoss(reduction='none')
             return criterion(logits, torch.ones_like(logits))
         dis_f_fake = ls_dis_fake
         dis_f_real = ls_dis_real
@@ -151,7 +151,7 @@ def discriminator_fake_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=
             # for reals there is no difference between two regions
             fake_loss = fake_loss * mask
             if configs['mask_as_fake_target']:
-                fake_loss = fake_loss + (1 - mask) * dis_f_real(-discr_fake_pred)
+                fake_loss = fake_loss + (1 - mask) * dis_f_real(discr_fake_pred)
         fake_loss_total += fake_loss.mean() * configs['weight']
     return fake_loss_total
 

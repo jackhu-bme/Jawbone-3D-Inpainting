@@ -201,7 +201,7 @@ model:
       type: softplus # todo: support more type, like lsgan
       weight: 1.0
       gp_coef: 10.0
-      mask_as_fake_target: false # false for single D logits
+      mask_as_fake_target: true # false for single D logits
       allow_scale_mask: true
       extra_mask_weight_for_gen: 0.0
       use_unmasked_for_gen: true

@@ -38,6 +38,11 @@ def main(args, config):
     model = Inpaint3DModel(tsvi_networks, config, 'ckpts/' + args.exp_name)
     if model.ema_config["use_ema"]:
         model.reset_ema()
+
+    if config["trainer"]["watch_model_freq"] > 0:
+        logger.watch(model, log='all', log_freq=config["trainer"]["watch_model_freq"])
+
+
     num_sanity_val_steps = 0 if config['trainer']['fast_dev_run'] else 5
 
     train_precision = config['trainer'].get('train_precision', 32)
