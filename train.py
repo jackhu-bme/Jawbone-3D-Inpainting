@@ -23,7 +23,7 @@ def main(args, config):
     os.makedirs(save_log_dir, exist_ok=True)
 
     offline = True if args.debug else False
-    log_model = False if args.debug else True
+    log_model = False # no model logging as the model is too large and storage is not enough
 
     logger = loggers.WandbLogger(
         name=args.exp_name,
@@ -40,7 +40,7 @@ def main(args, config):
         model.reset_ema()
 
     if config["trainer"]["watch_model_freq"] > 0:
-        logger.watch(model, log='all', log_freq=config["trainer"]["watch_model_freq"])
+        logger.watch(model, log='all', log_freq=config["trainer"]["watch_model_freq"], log_graph=True)
 
 
     num_sanity_val_steps = 0 if config['trainer']['fast_dev_run'] else 5

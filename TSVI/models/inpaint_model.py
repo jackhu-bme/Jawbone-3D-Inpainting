@@ -187,7 +187,7 @@ class Inpaint3DModel(pl.LightningModule):
             loss_dict['pcp'] = pcp_loss
 
         # feature matching
-        if self.loss_config['fm']['weight'] > 0:
+        if self.loss_config['fm']['use_fm'] > 0 and self.loss_config['fm']['weight']:
             _, real_feats_list = self.D(sampled_image_list, input_type=sampler_dict["type"], coords = sampled_coord_embeddings)
             fm_loss = feature_matching_loss(gen_feats_list, real_feats_list, multi_view_mask_list, configs=self.loss_config['fm'])
             loss_G_all += fm_loss
