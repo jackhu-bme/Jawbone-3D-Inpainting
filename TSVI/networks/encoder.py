@@ -343,7 +343,7 @@ class DoubleFFCDoubleAggregateBottleNeck(nn.Module):
     def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, **kwargs):
         mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
         mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
-        ffc_feats = self.ffc(mae_feats_projected_1 + down_sample_feats[-1])
+        ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
         stage_1_feats = ffc_feats + mae_feats_projected_2
         # stageb 2 is implemented in a residual way
         ffc_feats_2 = self.ffc2(stage_1_feats)
