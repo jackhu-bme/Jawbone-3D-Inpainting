@@ -143,16 +143,19 @@ model:
           # type: Identity
       BottleNeck:
 #        type: SimpleConcat # add the pretrained mae feature with learnable weight
-        type: FFCDoubleAggregate # add the pretrained mae feature with learnable weight
+        type: 2FFC2Aggregate # add the pretrained mae feature with learnable weight
         mae_feat_conv:
-          type: Identity
-#          in_channels: 384
-#          out_channels: 384
-#          use_spectral_norm: true
+          type: Conv3D
+          in_channels: 384
+          out_channels: 384
+          use_spectral_norm: false
           # type: Identity
-        FFCResnetBlock:
+        FFCResnetBlock_1:
           dim: 384
-          n_layers: 9
+          n_layers: 6
+        FFCResnetBlock_2:
+          dim: 384
+          n_layers: 3
         # num_layers: 3
         # layer_type: ffc_attn_layers  # 0 for the first version, next version will add support for ffc attn layers
         FeatureProcessor:
@@ -186,7 +189,7 @@ model:
   Loss:
     l1:
       use_l1: True
-      weight_missing: 1.0
+      weight_missing: 2.0
       weight_known: 10.0
     pcp:
       test_batch_size: 8
@@ -218,18 +221,18 @@ model:
     decay_steps: [ 60000, 70000, 80000 ]
     decay_rate: 0.5
     g_opt:
-      lr: 1.0e-2
+      lr: 1.0e-3
       beta1: 0.5
       beta2: 0.999
     d_opt:
-      lr: 1.0e-4
+      lr: 2.0e-5
       beta1: 0.9
       beta2: 0.999
   Options:
     ema:
-      use_ema: true # store the ema parameters
+      use_ema: false # store the ema parameters
       ema_update: true  # update back the G using ema
-      ema_beta: 0.9
+      ema_beta: 0.999
       ema_range: ['encoder']  # update encoder only
     # default use the slice sampler, sample slices from each view to show the inpainting results
     sample_period: 200

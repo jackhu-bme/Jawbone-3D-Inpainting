@@ -326,6 +326,47 @@ class FFCDoubleAggregateBottleNeck(nn.Module):
         else:
             raise NotImplementedError
 
+
+class DoubleFFCDoubleAggregateBottleNeck(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.ffc1 = NLayerFFCResNet(dim=config["FFCResnetBlock_1"]["dim"], n_layers=config["FFCResnetBlock_1"]["n_layers"])
+        self.ffc2 = NLayerFFCResNet(dim=config["FFCResnetBlock_2"]["dim"], n_layers=config["FFCResnetBlock_2"]["n_layers"])
+        self.mae_feat_conv_1 = self.create_mae_feat_conv(config["mae_feat_conv"])
+        self.mae_feat_conv_2 = self.create_mae_feat_conv(config["mae_feat_conv"])
+        # used as a projector from mae_feats to the same dim as the down_sample_feats
+        self.feature_processor = FeatureProcessor(config["FeatureProcessor"])
+        self.use_mae_intensities = config["FeatureProcessor"].get("use_mae_intensities", False)
+
+
+    def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, **kwargs):
+        mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
+        mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
+        ffc_feats = self.ffc(mae_feats_projected_1 + down_sample_feats[-1])
+        stage_1_feats = ffc_feats + mae_feats_projected_2
+        # stageb 2 is implemented in a residual way
+        ffc_feats_2 = self.ffc2(stage_1_feats)
+        stage_2_feats = ffc_feats_2 + stage_1_feats
+        if self.use_mae_intensities:
+            mae_intensities = kwargs["mae_intensities"]
+        else:
+            mae_intensities = None
+        aggregated_feats = self.feature_processor(stage_2_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, use_mae_intensities=self.use_mae_intensities, mae_intensities=mae_intensities)
+        return aggregated_feats
+    def create_mae_feat_conv(self, config):
+        if config["type"] == "Conv3D":
+            return Conv(in_channels=config["in_channels"], out_channels=config["out_channels"], kernel_size=1, stride=1, padding=0, use_spectral_norm=config["use_spectral_norm"])
+        elif config["type"] == "Identity":
+            return nn.Identity()
+        else:
+            raise NotImplementedError
+
+
+
+
+
+
 def create_down_sampler(config):
     if config["type"] == "Conv3D":
         return ConvDownSample(config)
@@ -339,6 +380,8 @@ def create_bottle_neck(config):
         return SimpleConcatBottleNeck(config)
     elif config["type"] == "FFCDoubleAggregate":
         return FFCDoubleAggregateBottleNeck(config)
+    elif config["type"] == "2FFC2Aggregate":
+        return DoubleFFCDoubleAggregateBottleNeck(config)
     else:
         raise NotImplementedError
 
