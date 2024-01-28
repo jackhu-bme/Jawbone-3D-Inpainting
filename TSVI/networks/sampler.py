@@ -65,6 +65,7 @@ class SliceSampler(nn.Module):
         self.shape_freq_buffer_dict = defaultdict(int)
         self.shape_coords_buffer_dict = defaultdict(None)
         self.buffer_max_size = config.get("buffer_max_size", 8)
+        self.align_corners = config.get("align_corners", True)
 
     def sample(self, batch_shape):
         """
@@ -163,13 +164,13 @@ class SliceSampler(nn.Module):
         # interpolate the feats using F.grid_sample on gpu
 
         if not nearest:
-            axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=True)
-            coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=True)
-            sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=True)
+            axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=self.align_corners)
+            coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=self.align_corners)
+            sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=self.align_corners)
         else:
-            axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=True, mode="nearest")
-            coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=True, mode="nearest")
-            sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=True, mode="nearest")
+            axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=self.align_corners, mode="nearest")
+            coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=self.align_corners, mode="nearest")
+            sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=self.align_corners, mode="nearest")
 
         return [axial_feats, coronal_feats, sagittal_feats]
 
@@ -259,6 +260,8 @@ class Patch3DSampler(nn.Module):
         self.shape_freq_buffer_dict = defaultdict(int)
         self.shape_coords_buffer_dict = defaultdict(None)
         self.buffer_max_size = config.get("buffer_max_size", 8)
+
+        self.align_corners = config.get("align_corners", True)
 
     def sample(self, batch_shape):
         """
@@ -378,9 +381,9 @@ class Patch3DSampler(nn.Module):
         # interpolate the feats using F.grid_sample on gpu
         sampled_patch_coords = sampled_patch_coords.to(feats.device)
         if not nearest:
-            sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=True)
+            sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=self.align_corners)
         else:
-            sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=True, mode="nearest")
+            sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=self.align_corners, mode="nearest")
 
         if return_list:
             return [sampled_patch_feats, sampled_patch_feats.clone(), sampled_patch_feats.clone()]

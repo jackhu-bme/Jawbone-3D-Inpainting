@@ -1,9 +1,6 @@
-from .generator import TSVIGenerator
-from .discriminator import NLayer3DDiscriminator, FFCNLayer3DDiscriminator
+from .generator import create_generator
+from .discriminator import create_discriminator
 from MAE3d.lib.models.mae3d import build_mae3d
-
-# todo: implement this function after debugging mae 3d
-
 
 # create pretrained mae
 
@@ -12,24 +9,6 @@ def create_pretrained_mae(config):
     mae = build_mae3d(config, config["pretrained_path"]) # this config is specially used for MAE3D model
     return mae
 
-
-# create generator
-def create_generator(config):
-    if config["type"] == "TSVIGenerator":
-        return TSVIGenerator(config)
-    else:
-        return NotImplementedError
-
-
-
-# discriminator
-def create_discriminator(config):
-    if config["type"] == "NLayerDisWith3DSupport":
-        return NLayer3DDiscriminator(config)
-    elif config["type"] == "FFCNLayerDiscriminator":
-        return FFCNLayer3DDiscriminator(config)
-    else:
-        return NotImplementedError
 
 
 def create_networks(config):

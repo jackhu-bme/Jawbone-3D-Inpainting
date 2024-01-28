@@ -7,6 +7,13 @@ from .embedder import FourierEmbedder
 from .mlp import SimpleMLP
 from tqdm import tqdm
 
+
+def create_generator(config):
+    if config["type"] == "TSVIGenerator":
+        return TSVIGenerator(config)
+    else:
+        return NotImplementedError
+
 # 3d cnn encoder (including down-sampling and bottleneck)
 def create_encoder(config):
     return TSVI3DEncoder(config)

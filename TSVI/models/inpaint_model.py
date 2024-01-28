@@ -49,7 +49,6 @@ def add_suffix_to_name(name, suffix):
 class Inpaint3DModel(pl.LightningModule):
     def __init__(self, model_dict, config, out_path):
         super().__init__()
-
         self.automatic_optimization = False  # enable manual optimization in pytorch_lightning for GAN training
         self.mae = model_dict["mae"]
         self.G = model_dict["generator"]
@@ -130,11 +129,20 @@ class Inpaint3DModel(pl.LightningModule):
             combined_out_list.append(combined_out)
         return combined_out_list, out_list, sampled_image_list, sampled_mask_list, sampler_dict, sampled_coord_embeddings
 
+    @staticmethod
+    def gen_permute_params(total_dims, slice_dim,
+                           save_dim_num=1):  # the fist dim (batch dim) be saved in the first place
+        all_dim_list = list(range(total_dims))  # [0, 1, 2, 3, 4]
+        dims_before_list = all_dim_list[save_dim_num: slice_dim]  # [1] for slice_dim = 2
+        dims_after_list = all_dim_list[slice_dim + 1:]  # [3, 4] for slice_dim = 2
+        new_order = list(range(save_dim_num)) + [slice_dim, ] + dims_before_list + dims_after_list  # [0, 2, 1, 3, 4]
+        # return as a tuple
+        return tuple(new_order)
 
     def permute_multi_view(self, mask_list, slice_dims=(2, 3, 4)):
         permuted_mask_list = []
         for mask, slice_dim in zip(mask_list, slice_dims):
-            permute_params = self.D.gen_permute_params(total_dims=5, slice_dim=slice_dim)
+            permute_params = self.gen_permute_params(total_dims=5, slice_dim=slice_dim)
             mask = mask.permute(permute_params)
             # reshape to (B * slice_dim, C, h, w)
             B, slice_dim, C, h, w = mask.shape
