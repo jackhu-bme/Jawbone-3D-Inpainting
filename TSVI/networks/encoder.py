@@ -4,6 +4,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torch
 
+import numpy as np
+
 from .ffc3d import NLayerFFCResNet
 
 # Conv support use or not spectral norm
@@ -114,14 +116,23 @@ class ConvDownSampleWithMAE(nn.Module):
         self.config = config
         self.aggregate_start_ind = config["downsample"]["num_blocks"] - config["mae_upsample"]["num_blocks"]
         self.downsample_blocks = self.create_downsample_blocks(config["downsample"])
+        self.mae_upsample_n = np.log2(config["mae_upsample"]["mae_init_scale_factor"])
         self.mae_upsample_blocks = self.create_mae_upsample_blocks(config["mae_upsample"])
-        assert config["downsample"]["out_channels_final"] == config["mae_upsample"]["in_channels"]
+        assert config["downsample"]["out_channels_final"] == config["mae_upsample"]["out_channels"]
         self.weight_parameters = nn.Parameter(torch.zeros((config["mae_upsample"]["num_blocks"],), dtype=torch.float32), requires_grad=True)
 
     def create_mae_upsample_blocks(self, config):
         blocks = []
+        # init layers of upsampling the mae feats, only the scale, not changing the channels
+        for j in range(self.mae_upsample_n):
+            block = nn.Sequential(
+                Conv(in_channels=config["in_channels"], out_channels=config["middle_channels"], kernel_size=4, stride=2, padding=1, transpose=True, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),
+                self.create_norm_layer(config["norm_type"], config["middle_channels"]),
+                nn.ReLU(True)
+            )
+            blocks.append(block)
         # first layer
-        in_channels = config["in_channels"]
+        in_channels = config["middle_channels"]
         out_channels = in_channels // 2
         for i in range(config["num_blocks"]):
             if config["conv_type"] == "Conv3D":
@@ -186,7 +197,8 @@ class ConvDownSampleWithMAE(nn.Module):
         tmp_feats = mae_feats
         for i, block in enumerate(self.mae_upsample_blocks):
             tmp_feats = block(tmp_feats)
-            mae_upsample_feats.append(tmp_feats * self.weight_parameters[i])
+            if i >= self.mae_upsample_n:
+                mae_upsample_feats.append(tmp_feats * self.weight_parameters[i - self.mae_upsample_n])
         mae_upsample_feats.reverse()    # reverse the order to match the downsample feats
         for j, block in enumerate(self.downsample_blocks):
             if j >= self.aggregate_start_ind:
@@ -201,7 +213,8 @@ class ConvDownSampleWithMAE(nn.Module):
         tmp_feats = mae_feats
         for i, block in enumerate(self.mae_upsample_blocks):
             tmp_feats = block(tmp_feats)
-            mae_upsample_feats.append(tmp_feats * self.weight_parameters[i])
+            if i >= self.mae_upsample_n:
+                mae_upsample_feats.append(tmp_feats * self.weight_parameters[i - self.mae_upsample_n])
         mae_upsample_feats.reverse()  # reverse the order to match the downsample feats
         for j, block in enumerate(self.downsample_blocks):
             if j >= self.aggregate_start_ind:
@@ -300,6 +313,7 @@ class FFCDoubleAggregateBottleNeck(nn.Module):
         super().__init__()
         self.config = config
         self.ffc = NLayerFFCResNet(dim=config["FFCResnetBlock"]["dim"], n_layers=config["FFCResnetBlock"]["n_layers"])
+        self.mae_upsample_n = np.log2(config["mae_feat_conv"]["scale_factor"])
         self.mae_feat_conv_1 = self.create_mae_feat_conv(config["mae_feat_conv"])
         self.mae_feat_conv_2 = self.create_mae_feat_conv(config["mae_feat_conv"])
         # used as a projector from mae_feats to the same dim as the down_sample_feats
@@ -323,6 +337,18 @@ class FFCDoubleAggregateBottleNeck(nn.Module):
             return Conv(in_channels=config["in_channels"], out_channels=config["out_channels"], kernel_size=1, stride=1, padding=0, use_spectral_norm=config["use_spectral_norm"])
         elif config["type"] == "Identity":
             return nn.Identity()
+        elif config["type"] == "TransposeConv3D":
+            in_channels, out_channels = config["in_channels"], config["out_channels"]
+            # upsample blocks
+            # keep the channels the same, but upsample the scale
+            blocks = [Conv(in_channels=in_channels, out_channels=in_channels, kernel_size=4, stride=2,
+                                padding=1, transpose=True, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),
+                           self.create_norm_layer(config["norm_type"], out_channels),
+                           nn.ReLU(True)] * self.mae_upsample_n
+            # final block, change the channels only
+            blocks.append(Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=1, stride=1,
+                                padding=0, transpose=True, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),)
+            return nn.Sequential(*blocks)
         else:
             raise NotImplementedError
 
@@ -359,6 +385,18 @@ class DoubleFFCDoubleAggregateBottleNeck(nn.Module):
             return Conv(in_channels=config["in_channels"], out_channels=config["out_channels"], kernel_size=1, stride=1, padding=0, use_spectral_norm=config["use_spectral_norm"])
         elif config["type"] == "Identity":
             return nn.Identity()
+        elif config["type"] == "TransposeConv3D":
+            in_channels, out_channels = config["in_channels"], config["out_channels"]
+            # upsample blocks
+            # keep the channels the same, but upsample the scale
+            blocks = [Conv(in_channels=in_channels, out_channels=in_channels, kernel_size=4, stride=2,
+                                padding=1, transpose=True, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),
+                           self.create_norm_layer(config["norm_type"], out_channels),
+                           nn.ReLU(True)] * self.mae_upsample_n
+            # final block, change the channels only
+            blocks.append(Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=1, stride=1,
+                                padding=0, transpose=True, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),)
+            return nn.Sequential(*blocks)
         else:
             raise NotImplementedError
 
