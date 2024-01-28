@@ -116,9 +116,9 @@ class ConvDownSampleWithMAE(nn.Module):
         self.config = config
         self.aggregate_start_ind = config["downsample"]["num_blocks"] - config["mae_upsample"]["num_blocks"]
         self.downsample_blocks = self.create_downsample_blocks(config["downsample"])
-        self.mae_upsample_n = np.log2(config["mae_upsample"]["mae_init_scale_factor"])
+        self.mae_upsample_n = np.log2(config["mae_upsample"]["mae_init_scale_factor"]).astype(np.int32)
         self.mae_upsample_blocks = self.create_mae_upsample_blocks(config["mae_upsample"])
-        assert config["downsample"]["out_channels_final"] == config["mae_upsample"]["out_channels"]
+        assert config["downsample"]["out_channels_final"] == config["mae_upsample"]["middle_channels"]
         self.weight_parameters = nn.Parameter(torch.zeros((config["mae_upsample"]["num_blocks"],), dtype=torch.float32), requires_grad=True)
 
     def create_mae_upsample_blocks(self, config):
@@ -313,7 +313,7 @@ class FFCDoubleAggregateBottleNeck(nn.Module):
         super().__init__()
         self.config = config
         self.ffc = NLayerFFCResNet(dim=config["FFCResnetBlock"]["dim"], n_layers=config["FFCResnetBlock"]["n_layers"])
-        self.mae_upsample_n = np.log2(config["mae_feat_conv"]["scale_factor"])
+        self.mae_upsample_n = np.log2(config["mae_feat_conv"]["scale_factor"]).astype(np.int32)
         self.mae_feat_conv_1 = self.create_mae_feat_conv(config["mae_feat_conv"])
         self.mae_feat_conv_2 = self.create_mae_feat_conv(config["mae_feat_conv"])
         # used as a projector from mae_feats to the same dim as the down_sample_feats
@@ -357,6 +357,7 @@ class DoubleFFCDoubleAggregateBottleNeck(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
+        self.mae_upsample_n = np.log2(config["mae_feat_conv"]["scale_factor"]).astype(np.int32)
         self.ffc1 = NLayerFFCResNet(dim=config["FFCResnetBlock_1"]["dim"], n_layers=config["FFCResnetBlock_1"]["n_layers"])
         self.ffc2 = NLayerFFCResNet(dim=config["FFCResnetBlock_2"]["dim"], n_layers=config["FFCResnetBlock_2"]["n_layers"])
         self.mae_feat_conv_1 = self.create_mae_feat_conv(config["mae_feat_conv"])
@@ -390,12 +391,12 @@ class DoubleFFCDoubleAggregateBottleNeck(nn.Module):
             # upsample blocks
             # keep the channels the same, but upsample the scale
             blocks = [Conv(in_channels=in_channels, out_channels=in_channels, kernel_size=4, stride=2,
-                                padding=1, transpose=True, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),
-                           self.create_norm_layer(config["norm_type"], out_channels),
+                            padding=1, transpose=True, use_spectral_norm=config["use_spectral_norm"]),
+                           nn.BatchNorm3d(in_channels),
                            nn.ReLU(True)] * self.mae_upsample_n
             # final block, change the channels only
             blocks.append(Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=1, stride=1,
-                                padding=0, transpose=True, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),)
+                                padding=0, transpose=True, use_spectral_norm=config["use_spectral_norm"]),)
             return nn.Sequential(*blocks)
         else:
             raise NotImplementedError
