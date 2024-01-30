@@ -218,6 +218,7 @@ class Inpaint3DModel(pl.LightningModule):
 
     def train_D(self, items, do_GP=True, return_list=False):
         log_dict_d = {} # todo: add more log info in the future
+        do_GP = do_GP and self.adv_loss_config['gp_coef'] > 0
         for sampled_image in self.sampled_image_list:
             sampled_image.requires_grad_(do_GP)
         real_logits_list, _ = self.D.forward(self.sampled_image_list, input_type=self.sampler_dict["type"], coords=self.sampled_coord_embeddings)

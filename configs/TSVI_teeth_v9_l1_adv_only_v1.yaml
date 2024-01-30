@@ -119,7 +119,7 @@ model:
             tag: patch
             patch_size: [ 48, 48, 48 ]
             align_corners: false
-        Prob_list: [ 1.0, 0.0 ]
+        Prob_list: [ 0.5, 0.5 ]
       testing:
         type: SliceSampler
         test_batch_size: 4 # tune according to the gpu memory
