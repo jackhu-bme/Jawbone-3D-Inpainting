@@ -382,14 +382,20 @@ class NLayerTrue3DDiscriminator(nn.Module):
         outs, mid_feats = self.forward_simple(slices)
         return outs, mid_feats
 
+    @staticmethod
+    def clone_list(tensor_list):
+        return [tensor.clone() for tensor in tensor_list]
 
     def forward_list(self, slices_list, coords=None):
         assert  len(slices_list) == 3, "the length of slices list should be 3, the 3 views of the 3D volume"
         # shape: (B, C, H, W, D)
         assert len(slices_list[0].shape) == 5, "the shape of slices should be (B, C, H, W, D)"
-        outs, mid_feats = self.forward_patch(slices_list[0], coords[0]) # seen as 3d image patch
-        outs_list = [outs, ] * 3
-        mid_feats_list = [mid_feats, ] * 3
+        outs_list = []
+        mid_feats_list = []
+        for i  in range(3):
+            outs, mid_feats = self.forward_patch(slices_list[i], coords[i])
+            outs_list.append(outs)
+            mid_feats_list.append(mid_feats)
         return outs_list, mid_feats_list
 
 
