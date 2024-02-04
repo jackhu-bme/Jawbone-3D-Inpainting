@@ -1,6 +1,6 @@
 datamodule:
     train:
-        batch_size: 2
+        batch_size: 1
         num_workers: 4
     val:
         batch_size: 1
@@ -38,19 +38,19 @@ datamodule:
                         prob: 0.0
                         spatial_axis: 2  #todo: check the flip axis, whether is left-right flip
                     RandRotated:
-                        range_x: 10 # todo: check the axis, check whether the range number is degree number
-                        range_y: 10
-                        range_z: 10
-                        prob: 0.5
+                        range_x: 5 # todo: check the axis, check whether the range number is degree number
+                        range_y: 5
+                        range_z: 5
+                        prob: 0.2
                     RandZoomd:
-                        prob: 0.5
-                        min_zoom: 0.9
-                        max_zoom: 1.1
+                        prob: 0.2
+                        min_zoom: 0.95
+                        max_zoom: 1.05
                     RandScaleIntensityd:
-                        prob: 0.5
+                        prob: 0.1
                         factors: 0.05
                     RandShiftIntensityd:
-                        prob: 0.5
+                        prob: 0.1
                         offsets: 0.05
             val:
                 name: none
@@ -208,8 +208,8 @@ model:
   Loss:
     l1:
       use_l1: True
-      weight_missing: 1.0
-      weight_known: 5.0
+      weight_missing: 2.0
+      weight_known: 10.0
     pcp:
       test_batch_size: 8
       combine: False
@@ -237,14 +237,14 @@ model:
       D_reg_interval: 1
   Optimizer:
     warmup_steps: 0
-    decay_steps: [ 60000, 70000, 80000 ]
+    decay_steps: [ 120000, 140000, 160000 ]
     decay_rate: 0.5
     g_opt:
       lr: 1.0e-3
       beta1: 0.5
       beta2: 0.999
     d_opt:
-      lr: 1.0e-3
+      lr: 1.0e-4
       beta1: 0.5
       beta2: 0.999
   Options:
@@ -269,7 +269,7 @@ trainer:
   eval_epoch: 20  # sample more frequently but total validation is done less frequently
   ckpt_epoch: 20
   logging_every: 10
-  total_step: 100000
+  total_step: 200000
   train_precision: 32 # todo: 16-fixed in the future
   watch_model_freq: 500 # use wandb to watch the model every 500 steps, 0 to disable
 

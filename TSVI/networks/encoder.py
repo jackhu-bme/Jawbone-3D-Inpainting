@@ -224,13 +224,14 @@ class ConvDownSampleWithMAE(nn.Module):
         return feature_maps # only return the feature maps, not the final output
 
 
-class FeatureProcessor:
+class FeatureProcessor(nn.Module):
     def __init__(self, config):
+        super().__init__()
         self.config = config
         self.feature_aggregation_type = config["FeatureAggregation"]
         self.point_aggregation_type = config["PointAggregation"]
 
-    def __call__(self, mae_feats, encoded_feats, sampled_coord_embedding, sampler_dict, **kwargs):
+    def forward(self, mae_feats, encoded_feats, sampled_coord_embedding, sampler_dict, **kwargs):
         """
         process features for a single batch
         scale factor is 32 (r)
@@ -372,7 +373,7 @@ class DoubleFFCDoubleAggregateBottleNeck(nn.Module):
         mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
         ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
         stage_1_feats = ffc_feats + mae_feats_projected_2
-        # stageb 2 is implemented in a residual way
+        # stage 2 is implemented in a residual way
         ffc_feats_2 = self.ffc2(stage_1_feats)
         stage_2_feats = ffc_feats_2 + stage_1_feats
         if self.use_mae_intensities:

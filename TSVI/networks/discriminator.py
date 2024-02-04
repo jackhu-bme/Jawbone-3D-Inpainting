@@ -398,7 +398,7 @@ class NLayerTrue3DDiscriminator(nn.Module):
         # optional input_type: "SliceSampler" or "Patch3DSampler"
         # the input type indicates the data shape type, but no sampling process is contained in discriminator
         # the sampling process is done in the sampler, before fed into the discriminator
-        if input_type == "SliceSampler" or input_type == "Patch3DSampler":
+        if input_type == "Patch3DSampler":
             assert isinstance(inputs, list) and len(inputs) == 3, "the input type should be a list of 3 tensors"
             return self.forward_list(inputs, coords)
         else:

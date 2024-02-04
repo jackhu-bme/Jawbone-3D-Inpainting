@@ -35,23 +35,23 @@ datamodule:
                     DivisiblePadd:
                         k: 32  # same as the patch size
                     RandFlipd:
-                        prob: 0.5
+                        prob: 0.0
                         spatial_axis: 2  #todo: check the flip axis, whether is left-right flip
                     RandRotated:
-                        range_x: 10 # todo: check the axis, check whether the range number is degree number
-                        range_y: 30
-                        range_z: 10
-                        prob: 0.5
+                        range_x: 5 # todo: check the axis, check whether the range number is degree number
+                        range_y: 5
+                        range_z: 5
+                        prob: 0.2
                     RandZoomd:
-                        prob: 0.5
-                        min_zoom: 0.9
-                        max_zoom: 1.1
+                        prob: 0.2
+                        min_zoom: 0.95
+                        max_zoom: 1.05
                     RandScaleIntensityd:
-                        prob: 0.5
-                        factors: 0.1
+                        prob: 0.1
+                        factors: 0.05
                     RandShiftIntensityd:
-                        prob: 0.5
-                        offsets: 0.1
+                        prob: 0.1
+                        offsets: 0.05
             val:
                 name: none
                 args:
@@ -114,13 +114,16 @@ model:
         Sampler_list:
           - type: SliceSampler
             n_layers_each_view: [ 1, 1, 1 ]
+            align_corners: false
           - type: Patch3DSampler
             tag: patch
             patch_size: [ 48, 48, 48 ]
-        Prob_list: [ 1.0, 0.0 ]
+            align_corners: false
+        Prob_list: [ 0.0, 1.0 ]
       testing:
         type: SliceSampler
         test_batch_size: 4 # tune according to the gpu memory
+        align_corners: false
     CoordEmbedder:
       type: FourierEmbedder
       max_freq_log2: 11
@@ -150,7 +153,7 @@ model:
           type: TransposeConv3D
           in_channels: 384
           out_channels: 256
-          use_spectral_norm: false
+          use_spectral_norm: false  # default use BatchNorm3d
           scale_factor: 2.0
 #           type: Identity
         FFCResnetBlock_1:
@@ -178,22 +181,22 @@ model:
       use_ema: false
       ema_decay: 0.95
   Discriminator:
-    type: NLayerDisWith3DSupport  # support both 2d image slice and 3d image patch
+    type: NLayerTrue3DDiscriminator # support 3d image patch only
     in_channels: 76 # intensity(1) + coord embedding(3 * 12* 2 + 3) todo: check if the coord embedding will be needed in the future
     middle_start_channels: 64
     out_channels: 1
-    num_middle_layers: 4  # all layers: first layer(1) + middle_layers(n) + last layer(1), all (n+2) layers
+    num_middle_layers: 3  # all layers: first layer(1) + middle_layers(n) + last layer(1), all (n+2) layers
     kernel_size: 3
     init_kernel_size: 7
-    norm_type: BatchNorm2D  # batch norm + spectral norm
+    norm_type: BatchNorm3D  # batch norm + spectral norm
     use_coords: true
     use_coord_embeddings: true
     return_list: false
   Loss:
     l1:
       use_l1: True
-      weight_missing: 1.0
-      weight_known: 5.0
+      weight_missing: 2.0
+      weight_known: 10.0
     pcp:
       test_batch_size: 8
       combine: False
@@ -210,7 +213,7 @@ model:
       use_adv: True
       type: lsgan # todo: support more type, like lsgan
       weight: 1.0  # 1/3 as this is for three views total sum
-      gp_coef: 0.001
+      gp_coef: 0.000
       mask_as_fake_target: false # false for single D logits
       allow_scale_mask: true
       extra_mask_weight_for_gen: 0.0
@@ -221,15 +224,15 @@ model:
       D_reg_interval: 1
   Optimizer:
     warmup_steps: 0
-    decay_steps: [ 60000, 70000, 80000 ]
+    decay_steps: [ 120000, 140000, 160000 ]
     decay_rate: 0.5
     g_opt:
       lr: 1.0e-3
       beta1: 0.5
       beta2: 0.999
     d_opt:
-      lr: 2.0e-5
-      beta1: 0.9
+      lr: 1.0e-4
+      beta1: 0.5
       beta2: 0.999
   Options:
     ema:
@@ -253,8 +256,8 @@ trainer:
   eval_epoch: 20  # sample more frequently but total validation is done less frequently
   ckpt_epoch: 20
   logging_every: 10
-  total_step: 100000
-  train_precision: 32 # todo: 16-fixed in the future
+  total_step: 200000
+  train_precision: 16-mixed # todo: 16-mixed in the future
   watch_model_freq: 500 # use wandb to watch the model every 500 steps, 0 to disable
 
 
