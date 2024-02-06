@@ -41,7 +41,7 @@ class Inpaint3DTrainingDataset(Dataset):
         config: config file, original data_config["datamodule"]["dataset"]
         mode: train, val, test, predict
     """
-    def __init__(self, config, mode="train"):
+    def __init__(self, config, mode="train", sampler=None, embedder=None):
         self.config = config
         self.mode = mode
         self.transform = get_data_transform_by_name(mode, config["transforms"])
@@ -54,6 +54,9 @@ class Inpaint3DTrainingDataset(Dataset):
             self.paired_ratio = config["mask"]["paired_ratio"]
         self.image_reader = data.NibabelReader()
         # todo: check if this is right or not, think about this considering the AddChannel transform, maybe the channel_dim=1 is needed
+
+        self.sampler = sampler
+        self.embedder = embedder
 
     def __getitem__(self, idx):
         if self.mask_type == "mixed":
@@ -72,6 +75,22 @@ class Inpaint3DTrainingDataset(Dataset):
             batch_data = {"image": image, "mask": mask}
             # todo: check after using dataloader, whether the image_shape will be changed into list of batch data info
             transformed_batch_data = apply_transform(self.transform, batch_data)
+        # sample the needed data and embed the coordinates
+        image_shape = transformed_batch_data["image"].shape
+        batch_sampler_dict = self.sampler.sample_image(image_shape)    # this is conducted in the image-level, not the batch-level
+        # this is conducted in the image-level, not the batch-level, and the default device is cpu, with buffer mechanism
+        sampled_coord_embedding = self.embedder.embed_image(image_shape, batch_sampler_dict)
+        # conduct sampling and embedding on images and masks
+        sampled_image_list = self.sampler.sample_image_by_dict(transformed_batch_data["image"], batch_sampler_dict)
+        # this mask sampling process contain no interpolation, so the mask will be sampled in the same way as the image
+        sampled_mask_list = self.sampler.sample_image_by_dict(transformed_batch_data["mask"], batch_sampler_dict)
+        # the sampler_obj can not be used in the dataloader, so it should be removed, but this will be passed to the model later by parameter passing
+        image_sampler_dict = batch_sampler_dict.copy()
+        image_sampler_dict = self.sampler.pack_sampler_dict(image_sampler_dict)
+        transformed_batch_data["sampler_dict"] = image_sampler_dict
+        transformed_batch_data["sampled_image_list"] = sampled_image_list
+        transformed_batch_data["sampled_mask_list"] = sampled_mask_list
+        transformed_batch_data["sampled_coord_embeddings"] = sampled_coord_embedding
         return transformed_batch_data
 
 

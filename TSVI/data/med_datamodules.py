@@ -3,7 +3,7 @@ from torch.utils.data import DataLoader
 from .med_datasets import Inpaint3DTrainingDataset, get_non_train_dataset
 
 class Inpaint3DDataModule(pl.LightningDataModule):
-    def __init__(self, config):
+    def __init__(self, config, train_sampler=None, embedder=None):
         super().__init__()
         self.med3d_train = None
         self.med3d_val = None
@@ -12,9 +12,12 @@ class Inpaint3DDataModule(pl.LightningDataModule):
         self.config = config
         self.dataset_config = config["dataset"]
 
+        self.train_sampler = train_sampler
+        self.embedder = embedder
+
     def setup(self, stage: str = None):
         if stage == "fit":
-            self.med3d_train = Inpaint3DTrainingDataset(self.dataset_config, mode="train")
+            self.med3d_train = Inpaint3DTrainingDataset(self.dataset_config, mode="train", sampler=self.train_sampler, embedder=self.embedder)
             self.med3d_val = get_non_train_dataset(self.dataset_config, mode="val")
         elif stage == "test":
             self.med3d_test = get_non_train_dataset(self.dataset_config, mode="test")

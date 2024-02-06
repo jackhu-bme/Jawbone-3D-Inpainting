@@ -66,6 +66,15 @@ class FourierEmbedder:
         sampled_embeddings = sampler.sample_embedding(all_coords, sampler_dict, self.embed_fns, device)
         return sampled_embeddings
 
+    def embed_image(self, image_shape, sampler_dict):
+        device = torch.device("cpu")
+        # sent in image shape: (C, H, W, D)
+        batch_shape = (1, *image_shape)
+        batch_embeddings = self.embed_batch_data(batch_shape, sampler_dict, device)
+        image_embeddings = [batch_embedding.squeeze(0) for batch_embedding in batch_embeddings]
+        return image_embeddings
+
+
 
     def __call__(self, batch_shape, sampler_dict, device):
         return self.embed_batch_data(batch_shape, sampler_dict, device)

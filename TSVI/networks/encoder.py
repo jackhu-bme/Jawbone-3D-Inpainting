@@ -295,6 +295,9 @@ class FeatureProcessor(nn.Module):
         aggregated_feats_multi_views = [torch.cat([aggregated_feats_multi_views[i], sampled_coord_embedding[i]], dim=1) for i in range(len(aggregated_feats_multi_views))]
         return aggregated_feats_multi_views
 
+    def __call__(self, *args, **kwargs):
+        return self.forward(*args, **kwargs)
+
 
 class SimpleConcatBottleNeck(nn.Module):
     def __init__(self, config):

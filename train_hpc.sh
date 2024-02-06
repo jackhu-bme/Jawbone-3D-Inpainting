@@ -1,5 +1,5 @@
 #!/bin/bash
-cd /dssg/home/acct-bmezlc/bmezlc-user4/huyuqi/MAE/TSVI3D-dev
+cd /dssg/home/acct-bmezlc/bmezlc-user4/huyuqi/MAE/TSVI3D-ref
 eval "$(conda shell.bash hook)"
 export CUDA_DEVICE_ORDER="PCI_BUS_ID"
 conda activate tsvi3d

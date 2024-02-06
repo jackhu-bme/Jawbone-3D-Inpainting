@@ -8,6 +8,7 @@ from TSVI.data.med_datamodules import Inpaint3DDataModule
 
 from TSVI.models.inpaint_model import Inpaint3DModel
 from TSVI.networks.tsvi import create_networks
+from TSVI.networks.generator import create_sub_volume_sampler, create_coord_embedder
 from TSVI.utils.parse_config import ConfigParser
 
 import torch
@@ -32,8 +33,14 @@ def main(args, config):
         offline=offline,
         log_model=log_model)
 
+    train_sampler = create_sub_volume_sampler(config["model"]["Generator"]["Sampler"]["training"])
+    # currently only the training part is refactored to achieve better performance, but the testing part is not refactored
+    # test_sampler = create_sub_volume_sampler(config["model"]["Generator"]["Sampler"]["testing"])
+
+    embedder = create_coord_embedder(config["model"]["Generator"]["CoordEmbedder"])
+
     tsvi_networks = create_networks(config["model"])
-    inpaint_3d_data = Inpaint3DDataModule(config["datamodule"])
+    inpaint_3d_data = Inpaint3DDataModule(config["datamodule"], train_sampler=train_sampler, embedder=embedder)
 
     model = Inpaint3DModel(tsvi_networks, config, 'ckpts/' + args.exp_name)
     if model.ema_config["use_ema"]:

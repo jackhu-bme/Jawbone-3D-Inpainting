@@ -97,6 +97,10 @@ class Inpaint3DModel(pl.LightningModule):
 
         self.validation_step_outputs = []
 
+        self.validation_epochs = 0
+
+        self.validation_save_img_freq = self.config["Options"].get("validation_save_img_freq", 10)
+
     @staticmethod
     def add_info_in_batch(batch):
         """
@@ -119,15 +123,14 @@ class Inpaint3DModel(pl.LightningModule):
         :return:
         """
         # todo: check the sample progress
-        out_list, sampler_dict, sampled_coord_embeddings = self.G.forward(items)
-        sampler = sampler_dict["sampler_obj"]
-        sampled_image_list = sampler.sample_by_dict(items['image'], sampler_dict)
-        sampled_mask_list = sampler.sample_by_dict(items['mask'], sampler_dict)
+        out_list= self.G.forward_fast(items)
+        sampled_image_list = items["sampled_image_list"]
+        sampled_mask_list = items["sampled_mask_list"]
         combined_out_list = []
         for out, sampled_image, sampled_mask in zip(out_list, sampled_image_list, sampled_mask_list):
             combined_out = sampled_image * (1 - sampled_mask) + out * sampled_mask
             combined_out_list.append(combined_out)
-        return combined_out_list, out_list, sampled_image_list, sampled_mask_list, sampler_dict, sampled_coord_embeddings
+        return combined_out_list, out_list
 
     @staticmethod
     def gen_permute_params(total_dims, slice_dim,
@@ -165,19 +168,15 @@ class Inpaint3DModel(pl.LightningModule):
         loss_dict = dict()
         log_dict_g = dict()
         loss_G_all = torch.tensor(0.0, device=items['image'].device)
-        _, sampled_gen_img_list, sampled_image_list, sampled_mask_list, sampler_dict, sampled_coord_embeddings = self.run_G(items)
-        mask_voxel_num = torch.tensor([mask.sum() for mask in sampled_mask_list]).sum()
-        img_voxel_num = torch.tensor([mask.numel() for mask in sampled_mask_list]).sum()
-        log_dict_g['mask_voxel_num'] = mask_voxel_num.float().to(self.device)
-        log_dict_g['img_voxel_num'] = img_voxel_num.float().to(self.device)
-        log_dict_g['mask_ratio'] = (mask_voxel_num / img_voxel_num).float().to(self.device)
+        _, sampled_gen_img_list = self.run_G(items)
+        sampled_mask_list = items["sampled_mask_list"]
         multi_view_mask_list = self.permute_multi_view(sampled_mask_list)
         # sampled image/mask has shape: (B * slice_dim, C, h_0, w_0) * 3; h0, w0 is the original slice/patch size of the image except for the "slice_dim"
         self.sampled_gen_img_list = sampled_gen_img_list    # this way of storing gen image is ugly, todo: find a better way
-        self.sampled_image_list = sampled_image_list
+        self.sampled_image_list, sampled_image_list = items["sampled_image_list"], items["sampled_image_list"]
         self.multi_view_mask_list = multi_view_mask_list
-        self.sampled_coord_embeddings = sampled_coord_embeddings
-        self.sampler_dict = sampler_dict
+        self.sampled_coord_embeddings, sampled_coord_embeddings = items["sampled_coord_embeddings"], items["sampled_coord_embeddings"]
+        self.sampler_dict, sampler_dict = items["sampler_dict"], items["sampler_dict"]
         gen_logits_list, gen_feats_list = self.D(sampled_gen_img_list, input_type=sampler_dict["type"], coords = sampled_coord_embeddings)
         # for gen_logits_list, is a 3-element list, contain [axial_logits, coronal_logits, sagittal_logits]
         # for each logits, is a tensor with shape (B * slice_dim, C, h_6, w_6)
@@ -399,6 +398,9 @@ class Inpaint3DModel(pl.LightningModule):
 
         batch = self.add_info_in_batch(batch)
 
+        # unpack the info in batch, and this batch is only used for training, so this is the same config/setting with self.G.train_sampler
+        batch["sampler_dict"] = self.G.train_sampler.unpack_sampler_dict(batch["sampler_dict"])
+
         self.mae.eval()
         g_opt, d_opt = self.optimizers()
         g_sch, d_sch = self.lr_schedulers()
@@ -588,7 +590,8 @@ class Inpaint3DModel(pl.LightningModule):
             name_tuple = (f"_gen_step_{self.global_step}", f"_ori_step_{self.global_step}", f"_masked_step_{self.global_step}")
             # todo: calculate the metrics, currently only the l2 distance
             # todo: save folder add the prefix of training step currently
-            self.save_batch(result_tuple, name_tuple)
+            if self.validation_save_img_freq > 0 and self.validation_epochs % self.validation_save_img_freq == 0:
+                self.save_batch(result_tuple, name_tuple)
             self.validation_step_outputs.append(metric_dict)
         return metric_dict
 
@@ -613,6 +616,8 @@ class Inpaint3DModel(pl.LightningModule):
         self.D.train()
 
         self.validation_step_outputs.clear()  # free memory
+
+        self.validation_epochs += 1
 
 
     def configure_optimizers(self):

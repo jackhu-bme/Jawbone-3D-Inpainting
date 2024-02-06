@@ -54,6 +54,7 @@ class TSVIGenerator(nn.Module):
         self.mlp_decoder = create_mlp_decoder(config["MLPDecoder"])
 
     def forward(self, batch):
+        # this is only used in _sample function when training, and is slow
         sampler_dict = self.train_sampler.sample(batch["batch_shape"])
         out, sampler_dict, sampled_coord_embedding = self.forward_sub_batch(batch, sampler_dict)
         return out, sampler_dict, sampled_coord_embedding
@@ -68,6 +69,13 @@ class TSVIGenerator(nn.Module):
             return out
         else:
             return out, sampler_dict, sampled_coord_embedding
+
+    def forward_fast(self, batch):
+        sampled_coord_embedding = batch["sampled_coord_embeddings"]
+        sampler_dict = batch["sampler_dict"]
+        sampled_aggregated_feats = self.encoder.forward(batch, sampled_coord_embedding, sampler_dict)
+        out = self.mlp_decoder.forward(sampled_aggregated_feats)
+        return out
 
     def forward_test(self, batch):
         B, C, H, W, D = batch["batch_shape"]

@@ -81,6 +81,29 @@ class SliceSampler(nn.Module):
                         "coronal_indexes": random_coronal_indexes, "sagittal_indexes": random_sagittal_indexes, "batch_shape": batch_shape, "image_shape": batch_shape[2:]}
         return sampler_dict
 
+    @staticmethod
+    def pack_sampler_dict(sampler_dict):
+        sampler_dict.pop("sampler_obj")
+        sampler_dict["axial_indexes"] = sampler_dict["axial_indexes"].squeeze(0)
+        sampler_dict["coronal_indexes"] = sampler_dict["coronal_indexes"].squeeze(0)
+        sampler_dict["sagittal_indexes"] = sampler_dict["sagittal_indexes"].squeeze(0)
+        sampler_dict["batch_shape"] = torch.tensor(sampler_dict["batch_shape"])
+        sampler_dict["image_shape"] = torch.tensor(sampler_dict["image_shape"])
+        return sampler_dict
+
+    def unpack_sampler_dict(self, sampler_dict):
+        sampler_dict["sampler_obj"] = self
+        sampler_dict["type"] = sampler_dict["type"][0]
+        sampler_dict["batch_shape"] = tuple(sampler_dict["batch_shape"][0].tolist())
+        sampler_dict["image_shape"] = tuple(sampler_dict["image_shape"][0].tolist())
+        return sampler_dict
+
+
+    def sample_image(self, image_shape):
+        # sent in image shape: (C, H, W, D)
+        batch_shape = (1, *image_shape)
+        return self.sample(batch_shape)
+
 
     def gen_random_slice_index(self, batch_shape):
         B, C, H, W, D = batch_shape
@@ -220,6 +243,16 @@ class SliceSampler(nn.Module):
                                                 random_sagittal_indexes.view(B, 1, 1, 1, D_n).expand(B, C, H, W, D_n).to(images.device))
         return [axial_slice_tensor, coronal_slice_tensor, sagittal_slice_tensor]
 
+    def sample_image_by_dict(self, images, sampler_dict):
+        # images: [C, H, W, D]
+        images = images.unsqueeze(0)
+        sampled_image_list = self.sample_by_dict(images, sampler_dict)
+        # squeeze into image level
+        for i in range(3):
+            sampled_image_list[i] = sampled_image_list[i].squeeze(0)
+        return sampled_image_list
+
+
     def create_sampler_dict_list(self, batch_shape):
         # batch_shape: [B, C, H, W, D]
         # return a list of sampler_dict
@@ -273,6 +306,34 @@ class Patch3DSampler(nn.Module):
         # generate the sampler dict
         sampler_dict = {"sampler_obj": self, "type": "Patch3DSampler", "start_index": [start_h, start_w, start_d],  "patch_size": self.patch_size, "batch_shape": batch_shape, "image_shape": batch_shape[2:]}
         return sampler_dict
+    
+    @staticmethod
+    def pack_sampler_dict(sampler_dict):
+        sampler_dict.pop("sampler_obj")
+        sampler_dict["start_index"] = torch.tensor(sampler_dict["start_index"])
+        sampler_dict["patch_size"] = torch.tensor(sampler_dict["patch_size"])
+        sampler_dict["batch_shape"] = torch.tensor(sampler_dict["batch_shape"])
+        sampler_dict["image_shape"] = torch.tensor(sampler_dict["image_shape"])
+        return sampler_dict
+
+    def unpack_sampler_dict(self, sampler_dict):
+        sampler_dict["sampler_obj"] = self
+        sampler_dict["type"] = sampler_dict["type"][0]
+        # ugly implementation due to the sampler_dict format is [(B,), (B,), (B,)], and the original start_index after data loading is (B, 3)
+        # so need to permute the start_index to (3, B) and split it into 3 tensors
+        sampler_dict["start_index"] = [index.squeeze(0) for index in sampler_dict["start_index"].permute((1, 0)).split(1, dim=0)]
+        # sampler_dict["start_index"] = sampler_dict["start_index"][0]
+        sampler_dict["patch_size"] = sampler_dict["patch_size"][0].tolist()
+        sampler_dict["batch_shape"] = tuple(sampler_dict["batch_shape"][0].tolist())
+        sampler_dict["image_shape"] = tuple(sampler_dict["image_shape"][0].tolist())
+        return sampler_dict
+        
+    
+
+    def sample_image(self, image_shape):
+        # sent in image shape: (C, H, W, D)
+        batch_shape = (1, *image_shape)
+        return self.sample(batch_shape)
 
     @staticmethod
     def gen_random_start_index(batch_shape, patch_size):
@@ -310,7 +371,7 @@ class Patch3DSampler(nn.Module):
     # todo: this should be modified, add the patch_num as the number of patches to sample within each element in a batch
     # sampling patch according to random start h, w, d of each dim
     def sampling_on_feats(self, input_tensor, patch_size, random=True, start_h=None, start_w=None, start_d=None, reshape=False):
-        # input_tensor 大小为 (B, C, H, W, D)，patch_size 为 (P, P, P)
+        # input_tensor: (B, C, H, W, D), patch_size (P, P, P)
         B, C, H, W, D = input_tensor.shape
         assert patch_size[0] == patch_size[1] == patch_size[2]
         assert H > patch_size[0] and W > patch_size[1] and D > patch_size[2]
@@ -323,9 +384,9 @@ class Patch3DSampler(nn.Module):
             assert start_h is not None and start_w is not None and start_d is not None
 
         # convert the start point to a 1d continuous index range list
-        indices_h = (torch.arange(H_p).view(1, H_p) + start_h.view(B, 1)).to(input_tensor.device)
-        indices_w = (torch.arange(W_p).view(1, W_p) + start_w.view(B, 1)).to(input_tensor.device)
-        indices_d = (torch.arange(D_p).view(1, D_p) + start_d.view(B, 1)).to(input_tensor.device)
+        indices_h = torch.arange(H_p).view(1, H_p).to(input_tensor.device) + start_h.view(B, 1).to(input_tensor.device)
+        indices_w = torch.arange(W_p).view(1, W_p).to(input_tensor.device) + start_w.view(B, 1).to(input_tensor.device)
+        indices_d = torch.arange(D_p).view(1, D_p).to(input_tensor.device) + start_d.view(B, 1).to(input_tensor.device)
 
         # use torch.gather to sequentially sample the indexes from 3 views
         # shape change: (B, C, H, W, D) -> (B, C, P, W, D) -> (B, C, P, P, D) -> (B, C, P, P, P) to the final sampled patch
@@ -407,6 +468,15 @@ class Patch3DSampler(nn.Module):
         # duplicate the patch tensor for 3 times, to be consistent with the SliceSampler, for better code in InpaintModel3D
         return patch_tensor_list
 
+    def sample_image_by_dict(self, images, sampler_dict):
+        # images: [C, H, W, D]
+        images = images.unsqueeze(0)
+        sampled_image_list = self.sample_by_dict(images, sampler_dict)
+        # squeeze into image level
+        for i in range(3):
+            sampled_image_list[i] = sampled_image_list[i].squeeze(0)
+        return sampled_image_list
+
 
 def create_single_sampler(sub_config):
     if sub_config["type"] == "SliceSampler":
@@ -417,7 +487,7 @@ def create_single_sampler(sub_config):
         raise NotImplementedError
 
 # a general sampling way to sample from the input images/features
-def sample_by_dict(sampler_dict, images):
+def sample_by_dict(images, sampler_dict):
     sampler = sampler_dict["sampler_obj"]
     return sampler.sample_by_dict(images, sampler_dict)
 
@@ -451,10 +521,30 @@ class CombinedRandomSampler(nn.Module):
         sampler_index = np.random.choice(len(self.sampler_list), p=self.sampler_prob_list)
         return self.sampler_list[sampler_index].sample(batch_shape)
 
-    def sample_by_dict(self, sampler_dict, images):
+    def sample_image(self, image_shape):
+        # sent in image shape: (C, H, W, D)
+        sampler_index = np.random.choice(len(self.sampler_list), p=self.sampler_prob_list)
+        return self.sampler_list[sampler_index].sample_image(image_shape)
+
+
+    def sample_by_dict(self, images, sampler_dict):
         # search the sampler index by the type from the sampler dict
         sampler_index = self.sampler_type_ind_dict[sampler_dict["type"]]
         return self.sampler_list[sampler_index].sample_by_dict(images, sampler_dict)
+
+    def sample_image_by_dict(self, images, sampler_dict):
+        # search the sampler index by the type from the sampler dict
+        sampler_index = self.sampler_type_ind_dict[sampler_dict["type"]]
+        return self.sampler_list[sampler_index].sample_image_by_dict(images, sampler_dict)
+
+    def pack_sampler_dict(self, sampler_dict):
+        sampler_index = self.sampler_type_ind_dict[sampler_dict["type"]]
+        return self.sampler_list[sampler_index].pack_sampler_dict(sampler_dict)
+
+    def unpack_sampler_dict(self, sampler_dict):
+        sampler_index = self.sampler_type_ind_dict[sampler_dict["type"][0]]
+        return self.sampler_list[sampler_index].unpack_sampler_dict(sampler_dict)
+
 
 
 
