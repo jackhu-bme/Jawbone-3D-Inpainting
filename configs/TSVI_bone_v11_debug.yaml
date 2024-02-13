@@ -180,7 +180,7 @@ model:
         activation_type: ReLU
         out_activation_type: LeakyReLU
         norm_type: BatchNorm
-        middle_channels: 256 # coordfill 2d use only 64, todo: tune if 3d network needs more
+        middle_channels: 64 # coordfill 2d use only 64, todo: tune if 3d network needs more
         num_layers: 5
         num_outs: 1 # output intensity only
       A_net:

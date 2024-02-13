@@ -153,7 +153,7 @@ class LteMLP(SimpleMLP):
                 areas_list[j].append(area)
                 out_list[j].append(out)
                 # empty the memory
-                del A, f, x, sin_x, cos_x, inp, out, area
+                # del A, f, x, sin_x, cos_x, inp, out, area
                 torch.cuda.empty_cache()
         del sampled_feats_list, sampled_delta_list
         # reverse each sub list in areas_list and weighed add
@@ -167,9 +167,13 @@ class LteMLP(SimpleMLP):
             weighted_out_list.append(weighted_out)
         final_out_list = []
         for mae_feats, weighted_out in zip(aggregated_mae_feats_multi_views, weighted_out_list):
-            low_freq = self.low_freq_net(mae_feats)
-            final_out = weighted_out + low_freq
+            B, C, H, W, D = mae_feats.shape
+            mae_feats = mae_feats.permute((0, 2, 3, 4, 1)).reshape(-1, C)
+            low_freq = self.low_freq_net(mae_feats).reshape(B, H, W, D, -1).permute((0, 4, 1, 2, 3))
+            final_out = weighted_out + self.forward_single_tensor(low_freq)
             final_out_list.append(final_out)
+            # del mae_feats, low_freq, final_out
+            # torch.cuda.empty_cache()
         return final_out_list
 
 

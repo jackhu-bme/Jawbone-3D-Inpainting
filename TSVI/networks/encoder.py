@@ -304,7 +304,7 @@ class FeatureProcessor(nn.Module):
                 # * shape_tensor for normalization, and the final area (volume) sum is 1
                 sampled_delta_list.append(sampled_delta_coords)
                 # empty the memory
-                del sampled_nearst_feats, sampled_feat_center_coords, sampled_coords
+                # del sampled_nearst_feats, sampled_feat_center_coords, sampled_coords
                 torch.cuda.empty_cache()
             # trilinear interpolation to get the interpolated features for lte mlp
             aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape,
