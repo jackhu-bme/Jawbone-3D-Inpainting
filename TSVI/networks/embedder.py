@@ -3,6 +3,8 @@ import heapq
 
 from collections import defaultdict
 
+from .sampler import get_rescaled_coords_by_shape
+
 # todo: finish this after debugging the sampler and sampler_dict, use this to generate the coordinate embedding for each sampled point
 class FourierEmbedder:
     def __init__(self, config):
@@ -32,13 +34,10 @@ class FourierEmbedder:
         return embed_fns
 
     @staticmethod
-    def create_all_coords(shape):
-        H, W, D, B = shape
-        single_coords = torch.meshgrid([torch.linspace(-1., 1., steps=H),
-                                        torch.linspace(-1., 1., steps=W),
-                                        torch.linspace(-1., 1., steps=D)])  # use gpu to significantly speed up the loading of data embeddings
-        single_coords = torch.stack(single_coords, -1).permute((3, 0, 1, 2))  # [H, W, D, 3] -> [3, H, W, D]
-        all_coords = single_coords.unsqueeze(0).repeat([B, 1, 1, 1, 1])  # [B, c=3, H, W, D]
+    def create_all_coords(shape, device=None, flip=False):
+        if device is None:
+            device = torch.device("cpu")
+        all_coords = get_rescaled_coords_by_shape(shape, device, flip)
         return all_coords
 
 

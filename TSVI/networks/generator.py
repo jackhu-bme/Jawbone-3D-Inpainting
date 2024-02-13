@@ -4,7 +4,7 @@ import torch
 from .encoder import TSVI3DEncoder
 from .sampler import CombinedRandomSampler, SliceSampler
 from .embedder import FourierEmbedder
-from .mlp import SimpleMLP
+from .mlp import SimpleMLP, LteMLP
 from tqdm import tqdm
 
 
@@ -40,6 +40,8 @@ def create_coord_embedder(config):
 def create_mlp_decoder(config):
     if config["type"] == "SimpleMLP":
         return SimpleMLP(config)
+    elif config["type"] == "LteMLP":
+        return LteMLP(config)
     else:
         raise NotImplementedError
 

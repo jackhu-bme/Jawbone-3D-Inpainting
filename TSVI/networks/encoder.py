@@ -8,6 +8,8 @@ import numpy as np
 
 from .ffc3d import NLayerFFCResNet
 
+from .sampler import get_rescaled_coords_by_shape
+
 # Conv support use or not spectral norm
 class Conv(nn.Module):
     def __init__(self, in_channels, out_channels, kernel_size=3, stride=1, padding=1, transpose=False,
@@ -230,6 +232,18 @@ class FeatureProcessor(nn.Module):
         self.config = config
         self.feature_aggregation_type = config["FeatureAggregation"]
         self.point_aggregation_type = config["PointAggregation"]
+        if self.point_aggregation_type == "lte":
+            lte_bias_list = [[-1, -1, -1], [-1, -1, 1], [-1, 1, -1], [-1, 1, 1], [1, -1, -1], [1, -1, 1], [1, 1, -1], [1, 1, 1]]
+            self.lte_bias_list = [torch.tensor(bias, dtype=torch.float32) for bias in lte_bias_list]
+            self.unfold_config = config["unfold"]
+            if self.unfold_config["use_unfold"]:
+                self.unfold = nn.Conv3d(in_channels=self.unfold_config["in_channels"], out_channels=self.unfold_config["out_channels"],
+                                        kernel_size=(3, 3, 3), padding=1, stride=1) # temporarily use the conv 3d to unfold the features
+                # todo: implement the unfold layer for 3d tensor in the future
+            else:
+                self.unfold = nn.Identity()
+        else:
+            self.lte_bias_list = None
 
     def forward(self, mae_feats, encoded_feats, sampled_coord_embedding, sampler_dict, **kwargs):
         """
@@ -261,6 +275,43 @@ class FeatureProcessor(nn.Module):
             aggregated_encoded_feats_multi_views = [
                 sampler.interpolate_sampled_feats(encoded_feat, size=image_shape, sampler_dict=sampler_dict, nearest=True) for
                 encoded_feat in encoded_feats]
+        elif self.point_aggregation_type == "lte":
+            # follow the lte paper, and concat the features of eight nearest feature points, with corresponding delta as additional features
+            # when forwarding, split and forward for eight times, and then weighted add
+            # the weighted add is implemented in the forward function, and the weight is the area of the corresponding triangle
+            # only use the aggregated mae feats for each view
+
+            # unfold the mae_feats before sampling
+            B, C, H, W, D = mae_feats.shape
+            mae_feats = self.unfold(mae_feats).view(B, -1 , H, W, D)
+            feat_shape_tuple = (H, W, D, B)
+            shape_tensor = torch.tensor([D, W, H], dtype=torch.float32) # as the coordinates is in the order of (z, y, x)
+            feat_point_center_coords = get_rescaled_coords_by_shape(feat_shape_tuple, device=mae_feats.device)
+            sampled_feats_list = []
+            sampled_delta_list = []
+            for bias in self.lte_bias_list:
+                bias = bias / shape_tensor
+                # sample the eight nearest feature points
+                sampled_nearst_feats = sampler.interpolate_sampled_feats(mae_feats, size=image_shape, sampler_dict=sampler_dict, bias=bias, nearest=True, padding_mode="border") # a list of 3
+                sampled_feats_list.append(sampled_nearst_feats)
+                # sample the coordinates of eight nearest feature points
+                sampled_feat_center_coords = sampler.interpolate_sampled_feats(feat_point_center_coords, size=image_shape, sampler_dict=sampler_dict, bias=bias, nearest=True, padding_mode="border")
+                # use the sampled coordinates - feat_point_center_coords to get the coord delta
+                # the first 3 channels are the coordinates
+                sampled_coords = [sampled_single_coord_embedding[:, :3].flip(dims=[1,]) for sampled_single_coord_embedding in sampled_coord_embedding]
+                shape_tensor_broad = shape_tensor.view(1, 3, 1, 1, 1).to(sampled_coords[0].device) / 2
+                sampled_delta_coords = [(sampled_single_coord - sampled_feat_center_coord) * shape_tensor_broad for sampled_single_coord, sampled_feat_center_coord in zip(sampled_coords, sampled_feat_center_coords)]
+                # * shape_tensor for normalization, and the final area (volume) sum is 1
+                sampled_delta_list.append(sampled_delta_coords)
+                # empty the memory
+                del sampled_nearst_feats, sampled_feat_center_coords, sampled_coords
+                torch.cuda.empty_cache()
+            # trilinear interpolation to get the interpolated features for lte mlp
+            aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape,
+                                                                                 sampler_dict=sampler_dict, nearest=False)
+            # direct return the results as tuples, and this will be decoupled in the lte mlp
+            return aggregated_mae_feats_multi_views, sampled_feats_list, sampled_delta_list
+
         else:
             raise NotImplementedError
         # image-level aggregation

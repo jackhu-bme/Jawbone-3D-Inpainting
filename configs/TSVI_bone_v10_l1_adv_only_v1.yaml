@@ -88,9 +88,9 @@ model:
     pretrained_path: ./MAE3d/pretrained_weights/strong_aug_bone/checkpoint_0399.pth.tar
     debug_without_mae: false
     mae_feature_type: single_with_intensity # single, multi, none, single_with_intensity
-    roi_x: 480
-    roi_y: 320
-    roi_z: 320
+    roi_x: 512
+    roi_y: 192
+    roi_z: 192
     arch: vit_base
     enc_arch: MAEViTEncoder
     dec_arch: MAEViTDecoder

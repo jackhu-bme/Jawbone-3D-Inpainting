@@ -12,7 +12,7 @@ from collections import defaultdict
 import heapq
 
 
-def get_rescaled_coords_by_shape(shape_tuple, device):
+def get_rescaled_coords_by_shape(shape_tuple, device, flip=True):
     # this computing process is very heavy and requires a lot of memory on cpu, so it is better to compute it only once and store it in the buffer (for each shape)
     H, W, D, B = shape_tuple
     all_coords = torch.stack(torch.meshgrid([torch.arange(H).to(device), torch.arange(W).to(device), torch.arange(D).to(device)]),
@@ -20,8 +20,10 @@ def get_rescaled_coords_by_shape(shape_tuple, device):
     all_coords = all_coords.view(1, H, W, D, 3).expand(B, H, W, D,
                                                        3)  # [B, H, W, D, 3], generate the coords for each element in the batch
 
-    rescaled_coords = -1 + all_coords / torch.tensor([H, W, D], dtype=torch.float32,
-                                                     device=all_coords.device) * 2  # [B, H, W, D, 3]
+    shape_t = torch.tensor([H, W, D], dtype=torch.float32,
+                                                     device=all_coords.device)
+
+    rescaled_coords = -1 + (all_coords + 0.5 ) / shape_t * 2   # [B, H, W, D, 3], 0.5 to lie in the middle of the pixel/voxel
     # the coordinates are rescaled to [-1, 1], the same as the sampled coords, as this is needed in the grid_sample function
 
     # sample the coords according to the indexes, use the channel dim as the dim to place x, y, z temporarily
@@ -47,8 +49,11 @@ def get_rescaled_coords_by_shape(shape_tuple, device):
 
     # thanks for colab to help me find this bug by experimenting with the grid_sample function
 
-    rescaled_coords = torch.flip(rescaled_coords,
+    if flip:
+        rescaled_coords = torch.flip(rescaled_coords,
                                  dims=[1])  # flip the coords to be consistent with the sampling process
+
+    # final shape: [B, c=3, H, W, D], c=3 means the x, y, z dim
 
     return rescaled_coords
 
@@ -65,7 +70,7 @@ class SliceSampler(nn.Module):
         self.shape_freq_buffer_dict = defaultdict(int)
         self.shape_coords_buffer_dict = defaultdict(None)
         self.buffer_max_size = config.get("buffer_max_size", 8)
-        self.align_corners = config.get("align_corners", True)
+        self.align_corners = config.get("align_corners", False)
 
     def sample(self, batch_shape):
         """
@@ -146,13 +151,15 @@ class SliceSampler(nn.Module):
 
 
 
-    def interpolate_sampled_feats(self, feats, size, sampler_dict, nearest=False):
+    def interpolate_sampled_feats(self, feats, size, sampler_dict, nearest=False, bias=None, padding_mode="zeros"):
         """
         interpolate the sampled feats to the same shape as the before down-sampled feats (image-level actually)
         :param nearest: whether to use nearest sampling for feature interpolation
         :param feats:
         :param size: the image_shape parameter acquired from the sampler_dict/batch
         :param sampler_dict: for the SliceSampler, "axial_indexes": random_axial_indexes (shape: [B, n_layers_each_view[0]]), so on
+        :param bias: the bias to be added on the rescaled coords
+        :param padding_mode: the padding mode for grid_sample
         :return:
         """
 
@@ -180,6 +187,15 @@ class SliceSampler(nn.Module):
             rescaled_coords = self.shape_coords_buffer_dict[(H, W, D, B, device)]
             self.shape_freq_buffer_dict[(H, W, D, B, device)] += 1
 
+        if bias is not None:
+            if isinstance(bias, list):
+                bias = torch.tensor(bias, device=rescaled_coords.device)
+            elif isinstance(bias, torch.Tensor):
+                bias = bias.to(rescaled_coords.device)
+            else:
+                raise ValueError("bias should be a list or a tensor")
+            eps_shift = 1e-6
+            rescaled_coords = rescaled_coords + bias.view(1, 3, 1, 1, 1) + eps_shift
 
         _, [axial_rescaled_coords, coronal_rescaled_coords, sagittal_rescaled_coords] = (
             self.sample_on_feats(rescaled_coords, axial_indexes, coronal_indexes, sagittal_indexes, random=False, reshape=True))
@@ -187,13 +203,13 @@ class SliceSampler(nn.Module):
         # interpolate the feats using F.grid_sample on gpu
 
         if not nearest:
-            axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=self.align_corners)
-            coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=self.align_corners)
-            sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=self.align_corners)
+            axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=self.align_corners, padding_mode=padding_mode)
+            coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=self.align_corners, padding_mode=padding_mode)
+            sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=self.align_corners, padding_mode=padding_mode)
         else:
-            axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=self.align_corners, mode="nearest")
-            coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=self.align_corners, mode="nearest")
-            sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=self.align_corners, mode="nearest")
+            axial_feats = F.grid_sample(feats, axial_rescaled_coords.to(feats.device), align_corners=self.align_corners, mode="nearest", padding_mode=padding_mode)
+            coronal_feats = F.grid_sample(feats, coronal_rescaled_coords.to(feats.device), align_corners=self.align_corners, mode="nearest", padding_mode=padding_mode)
+            sagittal_feats = F.grid_sample(feats, sagittal_rescaled_coords.to(feats.device), align_corners=self.align_corners, mode="nearest", padding_mode=padding_mode)
 
         return [axial_feats, coronal_feats, sagittal_feats]
 
@@ -231,7 +247,7 @@ class SliceSampler(nn.Module):
         #                     "coronal_indexes": random_coronal_indexes, "sagittal_indexes": random_sagittal_indexes}
         B, C, H, W, D = images.shape
         assert sampler_dict["type"] == "SliceSampler"
-        assert sampler_dict["image_shape"] == (H, W, D)
+        assert sampler_dict["image_shape"] == (H, W, D), f"image shape {images.shape[2:]} should be consistent with the sampler_dict image shape {sampler_dict['image_shape']}"
         random_axial_indexes, H_n = sampler_dict["axial_indexes"], sampler_dict["axial_indexes"].shape[1] # the axial indexes has shape: (B, n_layers_each_view[0])
         random_coronal_indexes, W_n = sampler_dict["coronal_indexes"], sampler_dict["coronal_indexes"].shape[1]
         random_sagittal_indexes, D_n = sampler_dict["sagittal_indexes"], sampler_dict["sagittal_indexes"].shape[1]
@@ -294,7 +310,7 @@ class Patch3DSampler(nn.Module):
         self.shape_coords_buffer_dict = defaultdict(None)
         self.buffer_max_size = config.get("buffer_max_size", 8)
 
-        self.align_corners = config.get("align_corners", True)
+        self.align_corners = config.get("align_corners", False)
 
     def sample(self, batch_shape):
         """
@@ -399,7 +415,7 @@ class Patch3DSampler(nn.Module):
 
         return sampled_patch, [start_h, start_w, start_d]
 
-    def interpolate_sampled_feats(self, feats, size, sampler_dict, return_list=True, nearest=False):
+    def interpolate_sampled_feats(self, feats, size, sampler_dict, return_list=True, nearest=False, bias=None, padding_mode="zeros"):
         """
         interpolate the sampled feats to the same shape as the before down-sampled feats (image-level actually)
         :param feats:
@@ -407,6 +423,8 @@ class Patch3DSampler(nn.Module):
         :param sampler_dict: for the Patch3DSampler, "start_index": [start_h, start_w, start_d],  "patch_size": self.patch_size
         :param return_list: whether to return a list of the same element, for better code in InpaintModel3D
         :param nearest: whether to use nearest sampling for feature interpolation
+        :param bias: the bias to be added on the rescaled coords
+        :param padding_mode: the padding mode for grid_sample
         :return:
 
         """
@@ -436,15 +454,25 @@ class Patch3DSampler(nn.Module):
             rescaled_coords = self.shape_coords_buffer_dict[(H, W, D, B, device)]
             self.shape_freq_buffer_dict[(H, W, D, B, device)] += 1
 
+        if bias is not None:
+            if isinstance(bias, list):
+                bias = torch.tensor(bias, device=rescaled_coords.device)
+            elif isinstance(bias, torch.Tensor):
+                bias = bias.to(rescaled_coords.device)
+            else:
+                raise ValueError("bias should be a list or a tensor")
+            eps_shift = 1e-6
+            rescaled_coords = rescaled_coords + bias.view(1, 3, 1, 1, 1) + eps_shift
+
         # sample patches first based on start_h/w/d
         sampled_patch_coords, _ = self.sampling_on_feats(rescaled_coords, patch_size, random=False, start_h=start_index[0], start_w=start_index[1], start_d=start_index[2], reshape=True)
 
         # interpolate the feats using F.grid_sample on gpu
         sampled_patch_coords = sampled_patch_coords.to(feats.device)
         if not nearest:
-            sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=self.align_corners)
+            sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=self.align_corners, padding_mode=padding_mode)
         else:
-            sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=self.align_corners, mode="nearest")
+            sampled_patch_feats = F.grid_sample(feats, sampled_patch_coords, align_corners=self.align_corners, mode="nearest", padding_mode=padding_mode)
 
         if return_list:
             return [sampled_patch_feats, sampled_patch_feats.clone(), sampled_patch_feats.clone()]

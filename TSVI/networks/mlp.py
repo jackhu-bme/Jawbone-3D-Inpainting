@@ -1,4 +1,5 @@
 import torch.nn as nn
+import torch
 from tqdm import tqdm
 import numpy as np
 
@@ -7,39 +8,38 @@ class SimpleMLP(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
-        self.norm_feats = self.config.get("norm_feats", False)
-        self.mlp = self.create_mlp()
+        self.mlp = self.create_mlp(config)
 
-    def create_mlp(self):
-        in_channels = self.config["in_channels"]
-        middle_channels = self.config["middle_channels"]
+    def create_mlp(self, config):
+        in_channels = config["in_channels"]
+        middle_channels = config["middle_channels"]
         layers = []
         # pre-norm the input features
-        if self.norm_feats:
-            layers.append(self.create_norm_layer(self.config["norm_type"], in_channels))
+        if config.get("norm_feats", False):
+            layers.append(self.create_norm_layer(config["norm_type"], in_channels))
         # first layer
         layer_0 = nn.Sequential(
             nn.Linear(in_channels, middle_channels),
-            self.create_norm_layer(self.config["norm_type"], middle_channels),
-            self.create_activation_layer(self.config["activation_type"])
+            self.create_norm_layer(config["norm_type"], middle_channels),
+            self.create_activation_layer(config["activation_type"])
         )
         layers.append(layer_0)
         # latter layers
-        for i in range(self.config["num_layers"] - 2):
+        for i in range(config["num_layers"] - 2):
             layer = nn.Sequential(
                 nn.Linear(middle_channels, middle_channels),
-                self.create_norm_layer(self.config["norm_type"], middle_channels),
-                self.create_activation_layer(self.config["activation_type"])
+                self.create_norm_layer(config["norm_type"], middle_channels),
+                self.create_activation_layer(config["activation_type"])
             )
             layers.append(layer)
         # last layer, no norm layer
-        linear_last = nn.Linear(middle_channels, self.config["num_outs"])
+        linear_last = nn.Linear(middle_channels, config["num_outs"])
         # sigmoid
-        if self.config["out_activation_type"] == "Sigmoid":
+        if config["out_activation_type"] == "Sigmoid":
             layer_last = nn.Sequential(linear_last, nn.Sigmoid())
-        elif self.config["out_activation_type"] == "none":
+        elif config["out_activation_type"] == "none":
             layer_last = linear_last
-        elif self.config["out_activation_type"] == "LeakyReLU":
+        elif config["out_activation_type"] == "LeakyReLU":
             layer_last = nn.Sequential(linear_last, nn.LeakyReLU(0.2, True))
         else:
             raise NotImplementedError
@@ -108,4 +108,68 @@ class SimpleMLP(nn.Module):
             return nn.BatchNorm1d(num_outs)
         else:
             raise NotImplementedError
+
+
+
+class LteMLP(SimpleMLP):
+    def __init__(self, config):
+        nn.Module.__init__(self)    # avoid the init of SimpleMLP
+        self.config = config
+        self.mlp = self.create_mlp(config["mlp"])
+        self.A_net = self.create_linear(config["A_net"])
+        self.f_net = self.create_linear(config["f_net"])
+        self.low_freq_net = self.create_linear(config["low_freq_net"])
+
+
+    @staticmethod
+    def create_linear(config):
+        return nn.Linear(config["in_channels"], config["out_channels"], bias=config["bias"])
+
+
+    def forward(self, sampled_feats_tuple):
+        # aggregated_mae_feats_multi_views: a list of 3, each is a tensor with shape [B, C=256 * 27, H, W, D], the trilinear upsample results, low-frequency features
+        # sampled_feats_list, a list of 8, and each element is a list of 3, each is a tensor with shape [B, C=256 * 27, H, W, D], the original features of eight nearest points
+        # sampled_delta_list, a list of 8, and each element is a list of 3, each is a tensor with shape [B, 3, H, W, D], the delta of eight nearest points, follow the order of z, y, x
+        aggregated_mae_feats_multi_views, sampled_feats_list, sampled_delta_list = sampled_feats_tuple
+        areas_list = [[], [], []]
+        out_list = [[], [], []]
+        for i, (sampled_feats, sampled_deltas) in enumerate(zip(sampled_feats_list, sampled_delta_list)):
+            for j, (sampled_feat, sampled_delta) in enumerate(zip(sampled_feats, sampled_deltas)):
+                # first, calculate the area of each triangle
+                area = torch.abs(sampled_delta[:, 0] * sampled_delta[:, 1] * sampled_delta[:, 2])
+                B, C, H, W, D = sampled_feat.shape
+                sampled_feat = sampled_feat.permute((0, 2, 3, 4, 1)).reshape(-1, C)
+                A = self.A_net(sampled_feat).reshape(B, H, W, D, -1).permute((0, 4, 1, 2, 3))    # [B, 256, H, W, D]
+                f = self.f_net(sampled_feat).reshape(B, H, W, D, -1).permute((0, 4, 1, 2, 3))    # [B, 384, H, W, D]
+                B, C, H, W, D = f.shape
+                f = torch.stack(f.split(3, dim=1), dim=2)  # [B, 3, 128, H, W, D]
+                f = f.permute(0, 3, 4, 5, 2, 1).view(-1, 1, C//3, 3) # [B * H * W * D, 1, 128, 3]
+                sampled_delta = sampled_delta.permute(0, 2, 3, 4, 1).view(-1, 3).unsqueeze(1).unsqueeze(-1)  # [B * H * W * D, 1, 3, 1]
+                x = torch.matmul(f, sampled_delta).squeeze(-1).squeeze(1) # [B * H * W * D, 128]
+                x = x.contiguous().view(B, H, W, D, -1).permute(0, 4, 1, 2, 3)  # [B, 128, H, W, D]
+                sin_x, cos_x = torch.sin(np.pi * x), torch.cos(np.pi * x)
+                inp = torch.cat([sin_x, cos_x], dim=1) * A # input signal to mlp, [B, 256, H, W, D] as input
+                out = self.forward_single_tensor(inp)
+                areas_list[j].append(area)
+                out_list[j].append(out)
+                # empty the memory
+                del A, f, x, sin_x, cos_x, inp, out, area
+                torch.cuda.empty_cache()
+        del sampled_feats_list, sampled_delta_list
+        # reverse each sub list in areas_list and weighed add
+        areas_list = [reversed(areas) for areas in areas_list]
+        area_sum_list = [sum(areas) for areas in areas_list]
+        weighted_out_list = []
+        for areas, outs, area_sum in zip(areas_list, out_list, area_sum_list):
+            weighted_out = torch.zeros_like(outs[0])
+            for area, out in zip(areas, outs):
+                weighted_out += area * out / area_sum
+            weighted_out_list.append(weighted_out)
+        final_out_list = []
+        for mae_feats, weighted_out in zip(aggregated_mae_feats_multi_views, weighted_out_list):
+            low_freq = self.low_freq_net(mae_feats)
+            final_out = weighted_out + low_freq
+            final_out_list.append(final_out)
+        return final_out_list
+
 
