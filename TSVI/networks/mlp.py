@@ -157,7 +157,7 @@ class LteMLP(SimpleMLP):
                 torch.cuda.empty_cache()
         del sampled_feats_list, sampled_delta_list
         # reverse each sub list in areas_list and weighed add
-        areas_list = [reversed(areas) for areas in areas_list]
+        areas_list = [list(reversed(areas)) for areas in areas_list]
         area_sum_list = [sum(areas) for areas in areas_list]
         weighted_out_list = []
         for areas, outs, area_sum in zip(areas_list, out_list, area_sum_list):
