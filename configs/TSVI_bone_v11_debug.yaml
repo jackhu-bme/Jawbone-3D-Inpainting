@@ -117,7 +117,7 @@ model:
             align_corners: false
           - type: Patch3DSampler
             tag: patch
-            patch_size: [ 48, 48, 48 ]
+            patch_size: [ 32, 32, 32 ]
             align_corners: false
         Prob_list: [ 0.5, 0.5 ]
       testing:
@@ -172,29 +172,32 @@ model:
             use_unfold: true
             in_channels: 256
             out_channels: 1024
+          mlp:
+            type: LteMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
+            num_outs: 1
+            mlp:
+              in_channels: 256 # 256 hidden dims
+              activation_type: ReLU
+              out_activation_type: LeakyReLU
+              norm_type: BatchNorm
+              middle_channels: 32 # coordfill 2d use only 64, todo: tune if 3d network needs more
+              num_layers: 5
+              num_outs: 1 # output intensity only
+            A_net:
+              in_channels: 1024 # 256 * 3 * 3 * 3
+              out_channels: 256
+              bias: true
+            f_net:
+              in_channels: 1024 # 256 * 3 * 3 * 3
+              out_channels: 384
+              bias: true
+            low_freq_net:
+              in_channels: 1024 # 256 * 3 * 3 * 3
+              out_channels: 256
+              bias: false
     MLPDecoder:
-      type: LteMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
+      type: Identity
       num_outs: 1
-      mlp:
-        in_channels: 256 # 256 hidden dims
-        activation_type: ReLU
-        out_activation_type: LeakyReLU
-        norm_type: BatchNorm
-        middle_channels: 64 # coordfill 2d use only 64, todo: tune if 3d network needs more
-        num_layers: 5
-        num_outs: 1 # output intensity only
-      A_net:
-        in_channels: 1024 # 256 * 3 * 3 * 3
-        out_channels: 256
-        bias: true
-      f_net:
-        in_channels: 1024 # 256 * 3 * 3 * 3
-        out_channels: 384
-        bias: true
-      low_freq_net:
-        in_channels: 1024 # 256 * 3 * 3 * 3
-        out_channels: 256
-        bias: false
     Ema_update:
       use_ema: false
       ema_decay: 0.95

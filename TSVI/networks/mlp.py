@@ -132,11 +132,17 @@ class LteMLP(SimpleMLP):
         # sampled_delta_list, a list of 8, and each element is a list of 3, each is a tensor with shape [B, 3, H, W, D], the delta of eight nearest points, follow the order of z, y, x
         aggregated_mae_feats_multi_views, sampled_feats_list, sampled_delta_list = sampled_feats_tuple
         areas_list = [[], [], []]
-        out_list = [[], [], []]
+        weighted_out_list = []
         for i, (sampled_feats, sampled_deltas) in enumerate(zip(sampled_feats_list, sampled_delta_list)):
             for j, (sampled_feat, sampled_delta) in enumerate(zip(sampled_feats, sampled_deltas)):
                 # first, calculate the area of each triangle
                 area = torch.abs(sampled_delta[:, 0] * sampled_delta[:, 1] * sampled_delta[:, 2])
+                areas_list[j].append(area)
+        areas_list = [list(reversed(areas)) for areas in areas_list]
+        area_sum_list = [sum(areas) for areas in areas_list]
+        for i, (sampled_feats, sampled_deltas, areas, area_sum) in enumerate(zip(sampled_feats_list, sampled_delta_list, areas_list, area_sum_list)):
+            weighted_out_sub_list = []
+            for j, (sampled_feat, sampled_delta, area) in enumerate(zip(sampled_feats, sampled_deltas, areas)):
                 B, C, H, W, D = sampled_feat.shape
                 sampled_feat = sampled_feat.permute((0, 2, 3, 4, 1)).reshape(-1, C)
                 A = self.A_net(sampled_feat).reshape(B, H, W, D, -1).permute((0, 4, 1, 2, 3))    # [B, 256, H, W, D]
@@ -150,21 +156,12 @@ class LteMLP(SimpleMLP):
                 sin_x, cos_x = torch.sin(np.pi * x), torch.cos(np.pi * x)
                 inp = torch.cat([sin_x, cos_x], dim=1) * A # input signal to mlp, [B, 256, H, W, D] as input
                 out = self.forward_single_tensor(inp)
-                areas_list[j].append(area)
-                out_list[j].append(out)
+                weighted_out_sub_list.append(area * out / area_sum)
                 # empty the memory
                 # del A, f, x, sin_x, cos_x, inp, out, area
                 torch.cuda.empty_cache()
+            weighted_out_list.append(sum(weighted_out_sub_list))
         del sampled_feats_list, sampled_delta_list
-        # reverse each sub list in areas_list and weighed add
-        areas_list = [list(reversed(areas)) for areas in areas_list]
-        area_sum_list = [sum(areas) for areas in areas_list]
-        weighted_out_list = []
-        for areas, outs, area_sum in zip(areas_list, out_list, area_sum_list):
-            weighted_out = torch.zeros_like(outs[0])
-            for area, out in zip(areas, outs):
-                weighted_out += area * out / area_sum
-            weighted_out_list.append(weighted_out)
         final_out_list = []
         for mae_feats, weighted_out in zip(aggregated_mae_feats_multi_views, weighted_out_list):
             B, C, H, W, D = mae_feats.shape
@@ -175,5 +172,35 @@ class LteMLP(SimpleMLP):
             # del mae_feats, low_freq, final_out
             # torch.cuda.empty_cache()
         return final_out_list
+
+    def forward_high_freq_simple(self, sampled_feats, sampled_deltas, areas, area_sum_list):
+        # input a list of 3 ( one element set within a list of 8), represent one bias (nearest point) result
+        weighted_out_sub_list = []
+        for sampled_feat, sampled_delta, area, area_sum in zip(sampled_feats, sampled_deltas, areas, area_sum_list):
+            B, C, H, W, D = sampled_feat.shape
+            sampled_feat = sampled_feat.permute((0, 2, 3, 4, 1)).reshape(-1, C)
+            A = self.A_net(sampled_feat).reshape(B, H, W, D, -1).permute((0, 4, 1, 2, 3))  # [B, 256, H, W, D]
+            f = self.f_net(sampled_feat).reshape(B, H, W, D, -1).permute((0, 4, 1, 2, 3))  # [B, 384, H, W, D]
+            B, C, H, W, D = f.shape
+            f = torch.stack(f.split(3, dim=1), dim=2)  # [B, 3, 128, H, W, D]
+            f = f.permute(0, 3, 4, 5, 2, 1).view(-1, 1, C // 3, 3)  # [B * H * W * D, 1, 128, 3]
+            sampled_delta = sampled_delta.permute(0, 2, 3, 4, 1).view(-1, 3).unsqueeze(1).unsqueeze(
+                -1)  # [B * H * W * D, 1, 3, 1]
+            x = torch.matmul(f, sampled_delta).squeeze(-1).squeeze(1)  # [B * H * W * D, 128]
+            x = x.contiguous().view(B, H, W, D, -1).permute(0, 4, 1, 2, 3)  # [B, 128, H, W, D]
+            sin_x, cos_x = torch.sin(np.pi * x), torch.cos(np.pi * x)
+            inp = torch.cat([sin_x, cos_x], dim=1) * A  # input signal to mlp, [B, 256, H, W, D] as input
+            out = self.forward_single_tensor(inp)
+            weighted_out_sub_list.append(area * out / area_sum)
+        return weighted_out_sub_list
+
+
+    def forward_low_freq_simple(self, mae_feats):
+        B, C, H, W, D = mae_feats.shape
+        mae_feats = mae_feats.permute((0, 2, 3, 4, 1)).reshape(-1, C)
+        low_freq= self.low_freq_net(mae_feats).reshape(B, H, W, D, -1).permute((0, 4, 1, 2, 3))
+        low_freq_out = self.forward_single_tensor(low_freq)
+        return low_freq_out
+
 
 

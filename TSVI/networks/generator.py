@@ -42,6 +42,8 @@ def create_mlp_decoder(config):
         return SimpleMLP(config)
     elif config["type"] == "LteMLP":
         return LteMLP(config)
+    elif config["type"] == "Identity":
+        return nn.Identity()
     else:
         raise NotImplementedError
 
