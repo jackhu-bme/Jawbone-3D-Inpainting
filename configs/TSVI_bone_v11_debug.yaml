@@ -117,9 +117,9 @@ model:
             align_corners: false
           - type: Patch3DSampler
             tag: patch
-            patch_size: [ 32, 32, 32 ]
+            patch_size: [ 48, 48, 48 ]
             align_corners: false
-        Prob_list: [ 0.5, 0.5 ]
+        Prob_list: [ 1.0, 0.0 ]
       testing:
         type: SliceSampler
         test_batch_size: 4 # tune according to the gpu memory
@@ -180,7 +180,7 @@ model:
               activation_type: ReLU
               out_activation_type: LeakyReLU
               norm_type: BatchNorm
-              middle_channels: 32 # coordfill 2d use only 64, todo: tune if 3d network needs more
+              middle_channels: 64 # coordfill 2d use only 64, todo: tune if 3d network needs more
               num_layers: 5
               num_outs: 1 # output intensity only
             A_net:
@@ -241,8 +241,8 @@ model:
       weights_path: './'
       weight: 0.0
     fm:
-      use_fm: false
-      weight: 0.02
+      use_fm: true
+      weight: 0.01
     adv:
       use_adv: True
       type: lsgan # todo: support more type, like lsgan

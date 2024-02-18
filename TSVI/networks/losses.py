@@ -1,7 +1,7 @@
 import torch
 import torch.nn.functional as F
 
-def interpolate_mask(mask, shape, allow_scale_mask=False, mask_scale_mode='nearest'):
+def interpolate_mask(mask, shape, allow_scale_mask=False, mask_scale_mode='nearest', as_patch=False):
     """
 
     :param mask:
@@ -11,16 +11,26 @@ def interpolate_mask(mask, shape, allow_scale_mask=False, mask_scale_mode='neare
     :return:
     """
     assert mask is not None
-    assert allow_scale_mask or shape == mask.shape[-2:]
-    if shape != mask.shape[-2:] and allow_scale_mask:
-        if mask_scale_mode == 'maxpool':
-            mask = F.adaptive_max_pool2d(mask, shape)
-        else:
-            mask = F.interpolate(mask, size=shape, mode=mask_scale_mode)
+    if not as_patch:
+        assert allow_scale_mask or shape == mask.shape[-2:]
+        if shape != mask.shape[-2:] and allow_scale_mask:
+            if mask_scale_mode == 'maxpool':
+                mask = F.adaptive_max_pool2d(mask, shape)
+            else:
+                mask = F.interpolate(mask, size=shape, mode=mask_scale_mode)
+    else:
+        assert allow_scale_mask or shape == mask.shape[-3:]
+        if shape != mask.shape[-3:] and allow_scale_mask:
+            if mask_scale_mode == 'maxpool':
+                mask = F.adaptive_max_pool3d(mask, shape)
+            else:
+                if mask_scale_mode == 'bilinear':
+                    mask_scale_mode = 'trilinear'
+                mask = F.interpolate(mask, size=shape, mode=mask_scale_mode)
     return mask
 
 
-def generator_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=None, configs=None):
+def generator_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=None, configs=None, as_patch=False):
     """
 
     :param discr_fake_pred_list:
@@ -28,11 +38,11 @@ def generator_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=None, con
     :param :
     :return:
     """
-    def generator_loss_single(discr_fake_pred: torch.Tensor, dis_f_gen=lambda x: F.softplus(-x), mask=None, configs=None):
+    def generator_loss_single(discr_fake_pred: torch.Tensor, dis_f_gen=lambda x: F.softplus(-x), mask=None, configs=None, as_patch=False):
         fake_loss = dis_f_gen(discr_fake_pred)
         # == if masked region should be treated differently
         if (configs['mask_as_fake_target'] and configs['extra_mask_weight_for_gen'] > 0) or not configs['use_unmasked_for_gen']:
-            mask = interpolate_mask(mask, discr_fake_pred.shape[-2:], configs['allow_scale_mask'], configs['mask_scale_mode'])
+            mask = interpolate_mask(mask, discr_fake_pred.shape[-2:], configs['allow_scale_mask'], configs['mask_scale_mode'], as_patch=as_patch)
             if not configs['use_unmasked_for_gen']:
                 fake_loss = fake_loss * mask
             else:
@@ -50,15 +60,15 @@ def generator_loss(discr_fake_pred_list: list[torch.Tensor], mask_list=None, con
         raise NotImplementedError
     fake_loss_total = 0.
     for discr_fake_pred, mask in zip(discr_fake_pred_list, mask_list):
-        fake_loss_single = generator_loss_single(discr_fake_pred, dis_f_gen, mask, configs)
+        fake_loss_single = generator_loss_single(discr_fake_pred, dis_f_gen, mask, configs, as_patch=as_patch)
         fake_loss_total += fake_loss_single
     return fake_loss_total
 
 
 
 # todo: finish this function, change into list version and add mask, use interpolation
-def feature_matching_loss(fake_features_list, target_features_list, mask_list=None, configs=None):
-    def feature_matching_loss_single(fake_features, target_features, mask=None):
+def feature_matching_loss(fake_features_list, target_features_list, mask_list=None, configs=None, as_patch=False):
+    def feature_matching_loss_single(fake_features, target_features, mask=None, as_patch=False):
         if mask is None:
             res = torch.stack([F.mse_loss(fake_feat, target_feat)
                                for fake_feat, target_feat in zip(fake_features, target_features)]).mean()
@@ -66,7 +76,10 @@ def feature_matching_loss(fake_features_list, target_features_list, mask_list=No
             res = 0
             norm = 0
             for fake_feat, target_feat in zip(fake_features, target_features):
-                cur_mask = F.interpolate(mask, size=fake_feat.shape[-2:], mode='bilinear', align_corners=False)
+                if as_patch:
+                    cur_mask = F.interpolate(mask, size=fake_feat.shape[-3:], mode='trilinear', align_corners=False)
+                else:
+                    cur_mask = F.interpolate(mask, size=fake_feat.shape[-2:], mode='bilinear', align_corners=False)
                 error_weights = 1 - cur_mask
                 cur_val = ((fake_feat - target_feat).pow(2) * error_weights).mean()
                 res = res + cur_val
@@ -76,11 +89,11 @@ def feature_matching_loss(fake_features_list, target_features_list, mask_list=No
     loss_total = 0.
     if mask_list is not None:
         for fake_features, target_features, mask in zip(fake_features_list, target_features_list, mask_list):
-            loss_single = feature_matching_loss_single(fake_features, target_features, mask)
+            loss_single = feature_matching_loss_single(fake_features, target_features, mask, as_patch=as_patch)
             loss_total += loss_single
     else:
         for fake_features, target_features in zip(fake_features_list, target_features_list):
-            loss_single = feature_matching_loss_single(fake_features, target_features)
+            loss_single = feature_matching_loss_single(fake_features, target_features, as_patch=as_patch)
             loss_total += loss_single
     loss_total *= configs['weight']
     return loss_total

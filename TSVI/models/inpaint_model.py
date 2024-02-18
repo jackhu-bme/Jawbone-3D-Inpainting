@@ -170,11 +170,9 @@ class Inpaint3DModel(pl.LightningModule):
         loss_G_all = torch.tensor(0.0, device=items['image'].device)
         _, sampled_gen_img_list = self.run_G(items)
         sampled_mask_list = items["sampled_mask_list"]
-        multi_view_mask_list = self.permute_multi_view(sampled_mask_list)
         # sampled image/mask has shape: (B * slice_dim, C, h_0, w_0) * 3; h0, w0 is the original slice/patch size of the image except for the "slice_dim"
         self.sampled_gen_img_list = sampled_gen_img_list    # this way of storing gen image is ugly, todo: find a better way
         self.sampled_image_list, sampled_image_list = items["sampled_image_list"], items["sampled_image_list"]
-        self.multi_view_mask_list = multi_view_mask_list
         self.sampled_coord_embeddings, sampled_coord_embeddings = items["sampled_coord_embeddings"], items["sampled_coord_embeddings"]
         self.sampler_dict, sampler_dict = items["sampler_dict"], items["sampler_dict"]
         gen_logits_list, gen_feats_list = self.D(sampled_gen_img_list, input_type=sampler_dict["type"], coords = sampled_coord_embeddings)
@@ -182,13 +180,19 @@ class Inpaint3DModel(pl.LightningModule):
         # for each logits, is a tensor with shape (B * slice_dim, C, h_6, w_6)
         # for gen_feats list, is a 3-element list of list, contain [axial_feats_list, coronal_feats_list, sagittal_feats_list]
         #  for each list, is a list for tensors, shapes: (B * slice_dim, C, h_i, w_i) for i in range (1, 6)
-        adv_gen_loss = generator_loss(discr_fake_pred_list=gen_logits_list, mask_list=multi_view_mask_list, configs=self.adv_loss_config) # todo: implement this without considering mask
+        actual_slices = self.check_if_actual_slices(sampler_dict)
+        as_patch = self.D.true_3d and not actual_slices
+        if not as_patch:
+            multi_view_mask_list = self.permute_multi_view(sampled_mask_list)
+        else:
+            multi_view_mask_list = sampled_mask_list
+        self.multi_view_mask_list = multi_view_mask_list
+        adv_gen_loss = generator_loss(discr_fake_pred_list=gen_logits_list, mask_list=multi_view_mask_list, configs=self.adv_loss_config, as_patch=as_patch) # todo: implement this without considering mask
         loss_G_all += adv_gen_loss
         loss_dict['g_fake'] = adv_gen_loss
 
         # perceptual loss
         if self.loss_config.get("pcp", {"weight": 0})['weight'] > 0:
-            actual_slices = self.check_if_actual_slices(sampler_dict)
             pcp_loss = self.loss_pcp.forward_slices_list(sampled_gen_img_list, sampled_image_list, actual_slices=actual_slices)
             loss_G_all += pcp_loss
             loss_dict['pcp'] = pcp_loss
@@ -196,7 +200,7 @@ class Inpaint3DModel(pl.LightningModule):
         # feature matching
         if self.loss_config['fm']['use_fm'] > 0 and self.loss_config['fm']['weight']:
             _, real_feats_list = self.D(sampled_image_list, input_type=sampler_dict["type"], coords = sampled_coord_embeddings)
-            fm_loss = feature_matching_loss(gen_feats_list, real_feats_list, multi_view_mask_list, configs=self.loss_config['fm'])
+            fm_loss = feature_matching_loss(gen_feats_list, real_feats_list, multi_view_mask_list, configs=self.loss_config['fm'], as_patch=as_patch)
             loss_G_all += fm_loss
             loss_dict['fm'] = fm_loss
 

@@ -92,6 +92,7 @@ class CombinedDiscriminator(nn.Module):
         self.patch_D = create_discriminator(config["patch_dis"])
         self.slice_D = create_discriminator(config["slice_dis"])
         self.return_list = config.get("return_list", False)
+        self.true_3d = self.patch_D.true_3d
 
     def forward(self, inputs, input_type="SliceSampler", coords=None):
         # inputs: (B, C, H, W, D) tensor or a list of 3 tensors, each with shape (B, C, H, W, D)
@@ -124,6 +125,7 @@ class NLayer3DDiscriminator(nn.Module):
         self.norm_type = config.get("norm_type", "BatchNorm2D")
         self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm2D", "BN+SN"])
         self.D = self.create_discriminator()
+        self.true_3d = False
 
 
     def create_discriminator(self):
@@ -246,6 +248,7 @@ class FFCNLayer3DDiscriminator(nn.Module):
         super().__init__()
         self.config = config
         self.D = self.create_discriminator()
+        self.true_3d = False
 
     def create_discriminator(self):
         return FFCNLayerDiscriminator(self.config)
@@ -321,6 +324,7 @@ class NLayerTrue3DDiscriminator(nn.Module):
         self.norm_type = config.get("norm_type", "BatchNorm3D")
         self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm3D", "BN+SN"])
         self.D = self.create_discriminator()
+        self.true_3d = True
 
 
     def create_discriminator(self):
