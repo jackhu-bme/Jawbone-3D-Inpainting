@@ -151,7 +151,7 @@ class SliceSampler(nn.Module):
 
 
 
-    def interpolate_sampled_feats(self, feats, size, sampler_dict, nearest=False, bias=None, padding_mode="zeros"):
+    def interpolate_sampled_feats(self, feats, size, sampler_dict, nearest=False, bias=None, padding_mode="zeros", clamp=False):
         """
         interpolate the sampled feats to the same shape as the before down-sampled feats (image-level actually)
         :param nearest: whether to use nearest sampling for feature interpolation
@@ -160,6 +160,7 @@ class SliceSampler(nn.Module):
         :param sampler_dict: for the SliceSampler, "axial_indexes": random_axial_indexes (shape: [B, n_layers_each_view[0]]), so on
         :param bias: the bias to be added on the rescaled coords
         :param padding_mode: the padding mode for grid_sample
+        :param clamp: whether to clamp the rescaled coords to [-1, 1]
         :return:
         """
 
@@ -196,6 +197,8 @@ class SliceSampler(nn.Module):
                 raise ValueError("bias should be a list or a tensor")
             eps_shift = 1e-6
             rescaled_coords = rescaled_coords + bias.view(1, 3, 1, 1, 1) + eps_shift
+            if clamp:
+                rescaled_coords = torch.clamp(rescaled_coords, -1 + 1e-6, 1 - 1e-6)
 
         _, [axial_rescaled_coords, coronal_rescaled_coords, sagittal_rescaled_coords] = (
             self.sample_on_feats(rescaled_coords, axial_indexes, coronal_indexes, sagittal_indexes, random=False, reshape=True))
@@ -415,7 +418,7 @@ class Patch3DSampler(nn.Module):
 
         return sampled_patch, [start_h, start_w, start_d]
 
-    def interpolate_sampled_feats(self, feats, size, sampler_dict, return_list=True, nearest=False, bias=None, padding_mode="zeros"):
+    def interpolate_sampled_feats(self, feats, size, sampler_dict, return_list=True, nearest=False, bias=None, padding_mode="zeros", clamp=False):
         """
         interpolate the sampled feats to the same shape as the before down-sampled feats (image-level actually)
         :param feats:
@@ -425,6 +428,7 @@ class Patch3DSampler(nn.Module):
         :param nearest: whether to use nearest sampling for feature interpolation
         :param bias: the bias to be added on the rescaled coords
         :param padding_mode: the padding mode for grid_sample
+        :param clamp: whether to clamp the rescaled coords to [-1, 1]
         :return:
 
         """
@@ -463,6 +467,8 @@ class Patch3DSampler(nn.Module):
                 raise ValueError("bias should be a list or a tensor")
             eps_shift = 1e-6
             rescaled_coords = rescaled_coords + bias.view(1, 3, 1, 1, 1) + eps_shift
+            if clamp:
+                rescaled_coords = torch.clamp(rescaled_coords, -1 + 1e-6, 1 - 1e-6)
 
         # sample patches first based on start_h/w/d
         sampled_patch_coords, _ = self.sampling_on_feats(rescaled_coords, patch_size, random=False, start_h=start_index[0], start_w=start_index[1], start_d=start_index[2], reshape=True)

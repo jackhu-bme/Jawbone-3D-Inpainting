@@ -294,15 +294,15 @@ class FeatureProcessor(nn.Module):
 
             aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape,
                                                                                  sampler_dict=sampler_dict,
-                                                                                 nearest=False)
+                                                                                 nearest=False, padding_mode="border")
             sampled_delta_list = []
             areas_list = []
-            for bias in self.lte_bias_list:
-                bias = bias / shape_tensor
+            cell_bias_list = [bias / shape_tensor for bias in self.lte_bias_list]
+            for bias in cell_bias_list:
                 # sample the eight nearest feature points
                 # sampled_feats_list.append(sampled_nearst_feats)
                 # sample the coordinates of eight nearest feature points
-                sampled_feat_center_coords = sampler.interpolate_sampled_feats(feat_point_center_coords, size=image_shape, sampler_dict=sampler_dict, bias=bias, nearest=True, padding_mode="border")
+                sampled_feat_center_coords = sampler.interpolate_sampled_feats(feat_point_center_coords, size=image_shape, sampler_dict=sampler_dict, bias=bias, nearest=True, padding_mode="zeros", clamp=True)
                 # use the sampled coordinates - feat_point_center_coords to get the coord delta
                 # the first 3 channels are the coordinates
                 sampled_coords = [sampled_single_coord_embedding[:, :3].flip(dims=[1,]) for sampled_single_coord_embedding in sampled_coord_embedding]
@@ -318,7 +318,7 @@ class FeatureProcessor(nn.Module):
                 for j in range(len(areas_list)):
                     area_sum_list[i] += areas_list[j][i]
             areas_list.reverse()
-            weighted_out_list = self.forward_single_lte_high(sampler, sampler_dict, mae_feats, image_shape, sampled_delta_list, areas_list, area_sum_list)
+            weighted_out_list = self.forward_single_lte_high(cell_bias_list, sampler, sampler_dict, mae_feats, image_shape, sampled_delta_list, areas_list, area_sum_list)
             # trilinear interpolation to get the interpolated features for lte mlp
             # direct return the results as tuples, and this will be decoupled in the lte mlp
 
@@ -370,13 +370,14 @@ class FeatureProcessor(nn.Module):
     def __call__(self, *args, **kwargs):
         return self.forward(*args, **kwargs)
 
-    def forward_single_lte_high(self, sampler, sampler_dict, mae_feats, image_shape, sampled_delta_list, areas_list, area_sum_list):
+    def forward_single_lte_high(self, cell_bias_list, sampler, sampler_dict, mae_feats, image_shape, sampled_delta_list, areas_list, area_sum_list):
         weighted_out_list = []
-        for bias, sampled_deltas, areas in zip(self.lte_bias_list, sampled_delta_list, areas_list):
+        for bias, sampled_deltas, areas in zip(cell_bias_list, sampled_delta_list, areas_list):
              sampled_feats = sampler.interpolate_sampled_feats(mae_feats, size=image_shape,
                                                                sampler_dict=sampler_dict, bias=bias,
                                                                nearest=True,
-                                                               padding_mode="border")  # a list of 3
+                                                               padding_mode="zeros",
+                                                               clamp=True)  # a list of 3
              weighted_outs = self.mlp.forward_high_freq_simple(sampled_feats, sampled_deltas, areas, area_sum_list)
              weighted_out_list.append(weighted_outs)
         return weighted_out_list
