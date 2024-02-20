@@ -237,8 +237,23 @@ class FeatureProcessor(nn.Module):
             self.lte_bias_list = [torch.tensor(bias, dtype=torch.float32) for bias in lte_bias_list]
             self.unfold_config = config["unfold"]
             if self.unfold_config["use_unfold"]:
-                self.unfold = nn.Conv3d(in_channels=self.unfold_config["in_channels"], out_channels=self.unfold_config["out_channels"],
-                                        kernel_size=(3, 3, 3), padding=1, stride=1) # temporarily use the conv 3d to unfold the features
+                unfold_modules = [nn.Conv3d(in_channels=self.unfold_config["in_channels"],
+                                            out_channels=self.unfold_config["out_channels"],
+                                            kernel_size=(3, 3, 3), padding=1, stride=1)]
+                if self.unfold_config.get("norm", False):
+                    if self.unfold_config["norm_type"] == "BN":
+                        unfold_modules.append(nn.BatchNorm3d(self.unfold_config["out_channels"]))
+                        # the unfold function is applied to the mae_feats, which is a 3d tensor (shape: B, C, H, W, D)
+                    else:
+                        raise NotImplementedError
+                if self.unfold_config.get("activation", False):
+                    if self.unfold_config["activation_type"] == "ReLU":
+                        unfold_modules.append(nn.ReLU(True))
+                    elif self.unfold_config["activation_type"] == "LeakyReLU":
+                        unfold_modules.append(nn.LeakyReLU(0.2, True))
+                    else:
+                        raise NotImplementedError
+                self.unfold = nn.Sequential(*unfold_modules)
                 # todo: implement the unfold layer for 3d tensor in the future
             else:
                 self.unfold = nn.Identity()

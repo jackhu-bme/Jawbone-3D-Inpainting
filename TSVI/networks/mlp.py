@@ -119,11 +119,20 @@ class LteMLP(SimpleMLP):
         self.A_net = self.create_linear(config["A_net"])
         self.f_net = self.create_linear(config["f_net"])
         self.low_freq_net = self.create_linear(config["low_freq_net"])
+        self.phase = self.create_phase(config.get("phase", None))
 
 
     @staticmethod
     def create_linear(config):
         return nn.Linear(config["in_channels"], config["out_channels"], bias=config["bias"])
+
+    @staticmethod
+    def create_phase(config):
+        if config is not None and config["use_phase"]:
+            return nn.Parameter(torch.Tensor(config["in_channels"]))
+        else:
+            return None
+
 
 
     def forward(self, sampled_feats_tuple):
@@ -153,7 +162,11 @@ class LteMLP(SimpleMLP):
                 sampled_delta = sampled_delta.permute(0, 2, 3, 4, 1).view(-1, 3).unsqueeze(1).unsqueeze(-1)  # [B * H * W * D, 1, 3, 1]
                 x = torch.matmul(f, sampled_delta).squeeze(-1).squeeze(1) # [B * H * W * D, 128]
                 x = x.contiguous().view(B, H, W, D, -1).permute(0, 4, 1, 2, 3)  # [B, 128, H, W, D]
-                sin_x, cos_x = torch.sin(np.pi * x), torch.cos(np.pi * x)
+                if self.phase:
+                    phase = self.phase.unsqueeze(0).unsqueeze(-1).unsqueeze(-1).unsqueeze(-1)
+                    sin_x, cos_x = torch.sin(np.pi * x + phase), torch.cos(np.pi * x + phase)
+                else:
+                    sin_x, cos_x = torch.sin(np.pi * x), torch.cos(np.pi * x)
                 inp = torch.cat([sin_x, cos_x], dim=1) * A # input signal to mlp, [B, 256, H, W, D] as input
                 out = self.forward_single_tensor(inp)
                 weighted_out_sub_list.append(area * out / area_sum)
@@ -188,7 +201,11 @@ class LteMLP(SimpleMLP):
                 -1)  # [B * H * W * D, 1, 3, 1]
             x = torch.matmul(f, sampled_delta).squeeze(-1).squeeze(1)  # [B * H * W * D, 128]
             x = x.contiguous().view(B, H, W, D, -1).permute(0, 4, 1, 2, 3)  # [B, 128, H, W, D]
-            sin_x, cos_x = torch.sin(np.pi * x), torch.cos(np.pi * x)
+            if self.phase is not None:
+                phase = self.phase.unsqueeze(0).unsqueeze(-1).unsqueeze(-1).unsqueeze(-1)
+                sin_x, cos_x = torch.sin(np.pi * x + phase), torch.cos(np.pi * x + phase)
+            else:
+                sin_x, cos_x = torch.sin(np.pi * x), torch.cos(np.pi * x)
             inp = torch.cat([sin_x, cos_x], dim=1) * A  # input signal to mlp, [B, 256, H, W, D] as input
             out = self.forward_single_tensor(inp)
             weighted_out_sub_list.append(area * out / area_sum)
