@@ -119,7 +119,7 @@ model:
             tag: patch
             patch_size: [ 32, 32, 32 ]
             align_corners: false
-        Prob_list: [ 0.5, 0.5 ]
+        Prob_list: [ 1.0, 0.0 ]
       testing:
         type: SliceSampler
         test_batch_size: 2 # tune according to the gpu memory
@@ -199,7 +199,7 @@ model:
               use_phase: true
               in_channels: 128
             low_freq_net:
-              in_channels: 1024 # 256 * 3 * 3 * 3
+              in_channels: 256 # 256 * 3 * 3 * 3
               out_channels: 256
               bias: false
     MLPDecoder:
@@ -251,9 +251,9 @@ model:
       use_fm: true
       weight: 0.01
     adv:
-      use_adv: true
+      use_adv: false
       type: lsgan # todo: support more type, like lsgan
-      weight: 0.33  # 1/3 as this is for three views total sum
+      weight: 0.0  # 1/3 as this is for three views total sum
       gp_coef: 0.001
       mask_as_fake_target: false # false for single D logits
       allow_scale_mask: true
@@ -295,8 +295,8 @@ model:
 
 trainer:
   fast_dev_run: true
-  eval_epoch: 50  # sample more frequently but total validation is done less frequently
-  ckpt_epoch: 50
+  eval_epoch: 20  # sample more frequently but total validation is done less frequently
+  ckpt_epoch: 20
   logging_every: 10
   total_step: 300000
   train_precision: 32 # todo: 16-fixed in the future
@@ -307,7 +307,7 @@ trainer:
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
-  gpus: [0, ]
+  gpus: [0, 1]
   torch_float32_mul_precision: medium
 
 

@@ -237,31 +237,36 @@ class FeatureProcessor(nn.Module):
             self.lte_bias_list = [torch.tensor(bias, dtype=torch.float32) for bias in lte_bias_list]
             self.unfold_config = config["unfold"]
             if self.unfold_config["use_unfold"]:
-                unfold_modules = [nn.Conv3d(in_channels=self.unfold_config["in_channels"],
-                                            out_channels=self.unfold_config["out_channels"],
-                                            kernel_size=(3, 3, 3), padding=1, stride=1)]
-                if self.unfold_config.get("norm", False):
-                    if self.unfold_config["norm_type"] == "BN":
-                        unfold_modules.append(nn.BatchNorm3d(self.unfold_config["out_channels"]))
-                        # the unfold function is applied to the mae_feats, which is a 3d tensor (shape: B, C, H, W, D)
-                    else:
-                        raise NotImplementedError
-                if self.unfold_config.get("activation", False):
-                    if self.unfold_config["activation_type"] == "ReLU":
-                        unfold_modules.append(nn.ReLU(True))
-                    elif self.unfold_config["activation_type"] == "LeakyReLU":
-                        unfold_modules.append(nn.LeakyReLU(0.2, True))
-                    else:
-                        raise NotImplementedError
-                self.unfold = nn.Sequential(*unfold_modules)
+                self.unfold_A = self.create_unfold(self.unfold_config)
+                self.unfold_f = self.create_unfold(self.unfold_config)
                 # todo: implement the unfold layer for 3d tensor in the future
             else:
-                self.unfold = nn.Identity()
+                self.unfold_A, self.unfold_f = None, None
             from .mlp import LteMLP
             self.mlp = LteMLP(config["mlp"])
         else:
             self.lte_bias_list = None
             self.mlp = None
+
+    @staticmethod
+    def create_unfold(unfold_config):
+        unfold_modules = [nn.Conv3d(in_channels=unfold_config["in_channels"],
+                                    out_channels=unfold_config["out_channels"],
+                                    kernel_size=(3, 3, 3), padding=1, stride=1)]
+        if unfold_config.get("norm", False):
+            if unfold_config["norm_type"] == "BN":
+                unfold_modules.append(nn.BatchNorm3d(unfold_config["out_channels"]))
+                # the unfold function is applied to the mae_feats, which is a 3d tensor (shape: B, C, H, W, D)
+            else:
+                raise NotImplementedError
+        if unfold_config.get("activation", False):
+            if unfold_config["activation_type"] == "ReLU":
+                unfold_modules.append(nn.ReLU(True))
+            elif unfold_config["activation_type"] == "LeakyReLU":
+                unfold_modules.append(nn.LeakyReLU(0.2, True))
+            else:
+                raise NotImplementedError
+        return nn.Sequential(*unfold_modules)
 
     def forward(self, mae_feats, encoded_feats, sampled_coord_embedding, sampler_dict, **kwargs):
         """
@@ -301,12 +306,12 @@ class FeatureProcessor(nn.Module):
 
             # unfold the mae_feats before sampling
             B, C, H, W, D = mae_feats.shape
-            mae_feats = self.unfold(mae_feats).view(B, -1 , H, W, D)
+            unfold_feats_A = self.unfold_A(mae_feats).view(B, -1 , H, W, D) # this version use mae_feats for low branch, and use the unfolded mae_feats for high branch
+            unfold_feats_f = self.unfold_f(mae_feats).view(B, -1 , H, W, D)
             feat_shape_tuple = (H, W, D, B)
             shape_tensor = torch.tensor([D, W, H], dtype=torch.float32) # as the coordinates is in the order of (z, y, x)
             feat_point_center_coords = get_rescaled_coords_by_shape(feat_shape_tuple, device=mae_feats.device)
             # sampled_feats_list = []
-
             aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape,
                                                                                  sampler_dict=sampler_dict,
                                                                                  nearest=False, padding_mode="border")
@@ -333,7 +338,7 @@ class FeatureProcessor(nn.Module):
                 for j in range(len(areas_list)):
                     area_sum_list[i] += areas_list[j][i]
             areas_list.reverse()
-            weighted_out_list = self.forward_single_lte_high(cell_bias_list, sampler, sampler_dict, mae_feats, image_shape, sampled_delta_list, areas_list, area_sum_list)
+            weighted_out_list = self.forward_single_lte_high(cell_bias_list, sampler, sampler_dict, unfold_feats_A, unfold_feats_f, image_shape, sampled_delta_list, areas_list, area_sum_list)
             # trilinear interpolation to get the interpolated features for lte mlp
             # direct return the results as tuples, and this will be decoupled in the lte mlp
 
@@ -342,6 +347,7 @@ class FeatureProcessor(nn.Module):
             final_out_list = []
             del sampled_delta_list, areas_list, area_sum_list, weighted_out_list
             torch.cuda.empty_cache()
+            # sum_out_list = [0, ] * 3  # only for debug the low freq only forwarding
             for mae_feats, sum_out in zip(aggregated_mae_feats_multi_views, sum_out_list):
                 final_out = sum_out + self.mlp.forward_low_freq_simple(mae_feats)
                 final_out_list.append(final_out)
@@ -385,15 +391,20 @@ class FeatureProcessor(nn.Module):
     def __call__(self, *args, **kwargs):
         return self.forward(*args, **kwargs)
 
-    def forward_single_lte_high(self, cell_bias_list, sampler, sampler_dict, mae_feats, image_shape, sampled_delta_list, areas_list, area_sum_list):
+    def forward_single_lte_high(self, cell_bias_list, sampler, sampler_dict, unfold_feats_A, unfold_feats_f, image_shape, sampled_delta_list, areas_list, area_sum_list):
         weighted_out_list = []
         for bias, sampled_deltas, areas in zip(cell_bias_list, sampled_delta_list, areas_list):
-             sampled_feats = sampler.interpolate_sampled_feats(mae_feats, size=image_shape,
+             sampled_feats_A = sampler.interpolate_sampled_feats(unfold_feats_A, size=image_shape,
                                                                sampler_dict=sampler_dict, bias=bias,
                                                                nearest=True,
                                                                padding_mode="zeros",
                                                                clamp=True)  # a list of 3
-             weighted_outs = self.mlp.forward_high_freq_simple(sampled_feats, sampled_deltas, areas, area_sum_list)
+             sampled_feats_f = sampler.interpolate_sampled_feats(unfold_feats_f, size=image_shape,
+                                                                sampler_dict=sampler_dict, bias=bias,
+                                                                nearest=True,
+                                                                padding_mode="zeros",
+                                                                clamp=True)
+             weighted_outs = self.mlp.forward_high_freq_simple(sampled_feats_A, sampled_feats_f, sampled_deltas, areas, area_sum_list)
              weighted_out_list.append(weighted_outs)
         return weighted_out_list
 

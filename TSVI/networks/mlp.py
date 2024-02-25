@@ -186,14 +186,16 @@ class LteMLP(SimpleMLP):
             # torch.cuda.empty_cache()
         return final_out_list
 
-    def forward_high_freq_simple(self, sampled_feats, sampled_deltas, areas, area_sum_list):
+    def forward_high_freq_simple(self, sampled_feats_A, sampled_feats_f, sampled_deltas, areas, area_sum_list):
         # input a list of 3 ( one element set within a list of 8), represent one bias (nearest point) result
         weighted_out_sub_list = []
-        for sampled_feat, sampled_delta, area, area_sum in zip(sampled_feats, sampled_deltas, areas, area_sum_list):
-            B, C, H, W, D = sampled_feat.shape
-            sampled_feat = sampled_feat.permute((0, 2, 3, 4, 1)).reshape(-1, C)
-            A = self.A_net(sampled_feat).reshape(B, H, W, D, -1).permute((0, 4, 1, 2, 3))  # [B, 256, H, W, D]
-            f = self.f_net(sampled_feat).reshape(B, H, W, D, -1).permute((0, 4, 1, 2, 3))  # [B, 384, H, W, D]
+        for sampled_feat_A, sampled_feat_f, sampled_delta, area, area_sum in zip(sampled_feats_A, sampled_feats_f, sampled_deltas, areas, area_sum_list):
+            B, C, H, W, D = sampled_feat_A.shape
+            sampled_feat_A = sampled_feat_A.permute((0, 2, 3, 4, 1)).reshape(-1, C)
+            B, C, H, W, D = sampled_feat_f.shape
+            sampled_feat_f = sampled_feat_f.permute((0, 2, 3, 4, 1)).reshape(-1, C)
+            A = self.A_net(sampled_feat_A).reshape(B, H, W, D, -1).permute((0, 4, 1, 2, 3))  # [B, 256, H, W, D]
+            f = self.f_net(sampled_feat_f).reshape(B, H, W, D, -1).permute((0, 4, 1, 2, 3))  # [B, 384, H, W, D]
             B, C, H, W, D = f.shape
             f = torch.stack(f.split(3, dim=1), dim=2)  # [B, 3, 128, H, W, D]
             f = f.permute(0, 3, 4, 5, 2, 1).view(-1, 1, C // 3, 3)  # [B * H * W * D, 1, 128, 3]

@@ -307,7 +307,7 @@ trainer:
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
-  gpus: [0, 1, 2 ,3]
+  gpus: [0, 1, 2, 3]
   torch_float32_mul_precision: medium
 
 
