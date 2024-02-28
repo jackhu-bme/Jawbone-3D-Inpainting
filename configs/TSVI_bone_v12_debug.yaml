@@ -248,8 +248,8 @@ model:
       weights_path: './'
       weight: 0.0
     fm:
-      use_fm: true
-      weight: 0.01
+      use_fm: false
+      weight: 0.0
     adv:
       use_adv: false
       type: lsgan # todo: support more type, like lsgan
@@ -307,7 +307,7 @@ trainer:
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
-  gpus: [0, 1]
+  gpus: [0, ]
   torch_float32_mul_precision: medium
 
 

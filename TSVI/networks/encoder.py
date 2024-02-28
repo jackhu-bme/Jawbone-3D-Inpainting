@@ -243,7 +243,7 @@ class FeatureProcessor(nn.Module):
             else:
                 self.unfold_A, self.unfold_f = None, None
             from .mlp import LteMLP
-            self.mlp = LteMLP(config["mlp"])
+            self.mlp_low, self.mlp_high = LteMLP(config["mlp"]), LteMLP(config["mlp"])
         else:
             self.lte_bias_list = None
             self.mlp = None
@@ -349,7 +349,7 @@ class FeatureProcessor(nn.Module):
             torch.cuda.empty_cache()
             # sum_out_list = [0, ] * 3  # only for debug the low freq only forwarding
             for mae_feats, sum_out in zip(aggregated_mae_feats_multi_views, sum_out_list):
-                final_out = sum_out + self.mlp.forward_low_freq_simple(mae_feats)
+                final_out = sum_out + self.mlp_low.forward_low_freq_simple(mae_feats)
                 final_out_list.append(final_out)
                 # del mae_feats, low_freq, final_out
                 # torch.cuda.empty_cache()
@@ -404,7 +404,7 @@ class FeatureProcessor(nn.Module):
                                                                 nearest=True,
                                                                 padding_mode="zeros",
                                                                 clamp=True)
-             weighted_outs = self.mlp.forward_high_freq_simple(sampled_feats_A, sampled_feats_f, sampled_deltas, areas, area_sum_list)
+             weighted_outs = self.mlp_high.forward_high_freq_simple(sampled_feats_A, sampled_feats_f, sampled_deltas, areas, area_sum_list)
              weighted_out_list.append(weighted_outs)
         return weighted_out_list
 
@@ -485,10 +485,17 @@ class DoubleFFCDoubleAggregateBottleNeck(nn.Module):
         mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
         mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
         ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
-        stage_1_feats = ffc_feats + mae_feats_projected_2
+        stage_1_feats = ffc_feats + mae_feats_projected_1
         # stage 2 is implemented in a residual way
-        ffc_feats_2 = self.ffc2(stage_1_feats)
+        ffc_feats_2 = self.ffc2(stage_1_feats + mae_feats_projected_2)
         stage_2_feats = ffc_feats_2 + stage_1_feats
+        # mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
+        # mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
+        # ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
+        # stage_1_feats = ffc_feats + mae_feats_projected_2
+        # # stage 2 is implemented in a residual way
+        # ffc_feats_2 = self.ffc2(stage_1_feats)
+        # stage_2_feats = ffc_feats_2 + stage_1_feats
         if self.use_mae_intensities:
             mae_intensities = kwargs["mae_intensities"]
         else:
@@ -511,6 +518,21 @@ class DoubleFFCDoubleAggregateBottleNeck(nn.Module):
             # final block, change the channels only
             blocks.append(Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=1, stride=1,
                                 padding=0, transpose=True, use_spectral_norm=config["use_spectral_norm"]),)
+            return nn.Sequential(*blocks)
+        elif config["type"] == "TransposeConv3D-BN-RELU":
+            in_channels, out_channels = config["in_channels"], config["out_channels"]
+            # upsample blocks
+            # keep the channels the same, but upsample the scale
+            blocks = [Conv(in_channels=in_channels, out_channels=in_channels, kernel_size=4, stride=2,
+                            padding=1, transpose=True, use_spectral_norm=config["use_spectral_norm"]),
+                           nn.BatchNorm3d(in_channels),
+                           nn.ReLU(True)] * self.mae_upsample_n
+            # final block, change the channels only
+            blocks.append(Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=1, stride=1,
+                                padding=0, transpose=True, use_spectral_norm=config["use_spectral_norm"]),)
+            # append BN and ReLU
+            blocks.append(nn.BatchNorm3d(out_channels))
+            blocks.append(nn.ReLU(True))
             return nn.Sequential(*blocks)
         else:
             raise NotImplementedError
