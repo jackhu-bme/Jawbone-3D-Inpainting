@@ -1,4 +1,4 @@
 #!/bin/zsh
 cd ~/MAE/TSVI3D-ref
 conda activate tsvi3d
-CUDA_VISIBLE_DEVICES=0,1,2,3 python train.py -c configs/TSVI_bone_v12_l1_adv_only_v6.yaml --exp_name tsvi_bone_v12_l1_adv_only_v6
+CUDA_VISIBLE_DEVICES=0,1,2,3 python train.py -c configs/TSVI_bone_v12_l1_adv_only_v6_4.yaml --exp_name tsvi_bone_v12_l1_adv_only_v6_4

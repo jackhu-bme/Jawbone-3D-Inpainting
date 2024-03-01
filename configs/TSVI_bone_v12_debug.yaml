@@ -150,7 +150,7 @@ model:
 #        type: SimpleConcat # add the pretrained mae feature with learnable weight
         type: 2FFC2Aggregate # add the pretrained mae feature with learnable weight
         mae_feat_conv:
-          type: TransposeConv3D
+          type: TransposeConv3D-BN-RELU
           in_channels: 384
           out_channels: 256
           use_spectral_norm: false  # default use BatchNorm3d
@@ -166,8 +166,8 @@ model:
         # layer_type: ffc_attn_layers  # 0 for the first version, next version will add support for ffc attn layers
         FeatureProcessor:
           use_mae_intensities: false
-          FeatureAggregation: lte
-          PointAggregation: lte
+          FeatureAggregation: liif
+          PointAggregation: liif
           unfold:
             use_unfold: true
             in_channels: 256
@@ -176,32 +176,36 @@ model:
             norm_type: BN
             activation: True
             activation_type: LeakyReLU
-          mlp:
-            type: LteMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
+          mlp_high:
+            type: LiifMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
             num_outs: 1
             mlp:
-              in_channels: 256 # 256 hidden dims
+              in_channels: 1099 # 1024 hidden dims + 75 embeddings
               activation_type: ReLU
               out_activation_type: LeakyReLU
               norm_type: BatchNorm
               middle_channels: 64 # coordfill 2d use only 64, todo: tune if 3d network needs more
               num_layers: 5
               num_outs: 1 # output intensity only
-            A_net:
-              in_channels: 1024 # 256 * 3 * 3 * 3
-              out_channels: 256
-              bias: true
-            f_net:
-              in_channels: 1024 # 256 * 3 * 3 * 3
-              out_channels: 384
-              bias: true
-            phase:
-              use_phase: true
-              in_channels: 128
-            low_freq_net:
-              in_channels: 256 # 256 * 3 * 3 * 3
-              out_channels: 256
-              bias: false
+              embedder:
+                type: FourierEmbedder
+                max_freq_log2: 11
+                num_freqs: 12
+          mlp_low:
+            type: LiifMLP # SimpleMLP follows the coord fill paper, todo: support mlp with residual connections in the future
+            num_outs: 1
+            mlp:
+              in_channels: 331 # 256 hidden dims + 75 embeddings
+              activation_type: ReLU
+              out_activation_type: LeakyReLU
+              norm_type: BatchNorm
+              middle_channels: 64 # coordfill 2d use only 64, todo: tune if 3d network needs more
+              num_layers: 5
+              num_outs: 1 # output intensity only
+              embedder:
+                type: FourierEmbedder
+                max_freq_log2: 11
+                num_freqs: 12
     MLPDecoder:
       type: Identity
       num_outs: 1

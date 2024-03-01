@@ -248,12 +248,12 @@ model:
       weights_path: './'
       weight: 0.0
     fm:
-      use_fm: false
-      weight: 0.0
+      use_fm: true
+      weight: 0.01
     adv:
-      use_adv: false
+      use_adv: true
       type: lsgan # todo: support more type, like lsgan
-      weight: 0.0  # 1/3 as this is for three views total sum
+      weight: 0.33  # 1/3 as this is for three views total sum
       gp_coef: 0.001
       mask_as_fake_target: false # false for single D logits
       allow_scale_mask: true

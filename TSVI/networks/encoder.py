@@ -244,6 +244,17 @@ class FeatureProcessor(nn.Module):
                 self.unfold_A, self.unfold_f = None, None
             from .mlp import LteMLP
             self.mlp_low, self.mlp_high = LteMLP(config["mlp"]), LteMLP(config["mlp"])
+        elif self.point_aggregation_type == "liif":
+            self.unfold = self.create_unfold(config["unfold"])
+            lte_bias_list = [[-1, -1, -1], [-1, -1, 1], [-1, 1, -1], [-1, 1, 1], [1, -1, -1], [1, -1, 1], [1, 1, -1],
+                             [1, 1, 1]]
+            self.lte_bias_list = [torch.tensor(bias, dtype=torch.float32) for bias in lte_bias_list]
+            liif_bias_list = [[0, 0, 0]]
+            self.liif_bias_list = [torch.tensor(bias, dtype=torch.float32) for bias in liif_bias_list]
+            # todo: check the mlp config and implement the mlp
+            from .mlp import LiifMLP
+            self.mlp_low, self.mlp_high = LiifMLP(config["mlp_low"]), LiifMLP(config["mlp_high"])
+            self.high_weight = nn.Parameter(torch.zeros(1, dtype=torch.float32), requires_grad=True)
         else:
             self.lte_bias_list = None
             self.mlp = None
@@ -298,12 +309,87 @@ class FeatureProcessor(nn.Module):
             aggregated_encoded_feats_multi_views = [
                 sampler.interpolate_sampled_feats(encoded_feat, size=image_shape, sampler_dict=sampler_dict, nearest=True) for
                 encoded_feat in encoded_feats]
+        elif self.point_aggregation_type == "liif":
+            B, C, H, W, D = mae_feats.shape
+            feat_shape_tuple = (H, W, D, B)
+            unfold_feats = self.unfold(mae_feats).view(B, -1, H, W, D)
+            shape_tensor = torch.tensor([D, W, H],
+                                        dtype=torch.float32)  # as the coordinates is in the order of (z, y, x)
+            feat_point_center_coords = get_rescaled_coords_by_shape(feat_shape_tuple, device=mae_feats.device)
+            # sampled_feats_list = []
+            aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape,
+                                                                                 sampler_dict=sampler_dict,
+                                                                                 nearest=False, padding_mode="border")
+            sampled_delta_list = []
+            areas_list = []
+            cell_bias_list = [bias / shape_tensor for bias in self.lte_bias_list]
+            for bias in cell_bias_list:
+                # sample the eight nearest feature points
+                # sampled_feats_list.append(sampled_nearst_feats)
+                # sample the coordinates of eight nearest feature points
+                sampled_feat_center_coords = sampler.interpolate_sampled_feats(feat_point_center_coords,
+                                                                               size=image_shape,
+                                                                               sampler_dict=sampler_dict, bias=bias,
+                                                                               nearest=True, padding_mode="zeros",
+                                                                               clamp=True)
+                # use the sampled coordinates - feat_point_center_coords to get the coord delta
+                # the first 3 channels are the coordinates
+                sampled_coords = [sampled_single_coord_embedding[:, :3].flip(dims=[1, ]) for
+                                  sampled_single_coord_embedding in sampled_coord_embedding]
+                shape_tensor_broad = shape_tensor.view(1, 3, 1, 1, 1).to(sampled_coords[0].device) / 2
+                sampled_delta_coords = [(sampled_single_coord - sampled_feat_center_coord) * shape_tensor_broad for
+                                        sampled_single_coord, sampled_feat_center_coord in
+                                        zip(sampled_coords, sampled_feat_center_coords)]
+                # * shape_tensor for normalization, and the final area (volume) sum is 1
+                sampled_delta_list.append(sampled_delta_coords)
+                areas = [torch.abs(sampled_delta[:, 0] * sampled_delta[:, 1] * sampled_delta[:, 2]) for sampled_delta in
+                         sampled_delta_coords]
+                areas_list.append(areas)
+            area_sum_list = [[]] * len(areas_list[0])
+            middle_bias_list = [bias / shape_tensor for bias in self.liif_bias_list]
+            sampled_middle_delta_list = []
+            for bias in middle_bias_list:
+                sampled_feat_center_coords = sampler.interpolate_sampled_feats(feat_point_center_coords,
+                                                                               size=image_shape,
+                                                                               sampler_dict=sampler_dict, bias=bias,
+                                                                               nearest=True, padding_mode="zeros",
+                                                                               clamp=True)
+                # use the sampled coordinates - feat_point_center_coords to get the coord delta
+                # the first 3 channels are the coordinates
+                sampled_coords = [sampled_single_coord_embedding[:, :3].flip(dims=[1, ]) for
+                                  sampled_single_coord_embedding in sampled_coord_embedding]
+                shape_tensor_broad = shape_tensor.view(1, 3, 1, 1, 1).to(sampled_coords[0].device) / 2
+                sampled_delta_coords = [(sampled_single_coord - sampled_feat_center_coord) * shape_tensor_broad for
+                                        sampled_single_coord, sampled_feat_center_coord in
+                                        zip(sampled_coords, sampled_feat_center_coords)]
+                # * shape_tensor for normalization, and the final area (volume) sum is 1
+                sampled_middle_delta_list.append(sampled_delta_coords)
+            for i in range(len(areas_list[0])):
+                area_sum_list[i] = torch.zeros_like(areas_list[0][i])
+                for j in range(len(areas_list)):
+                    area_sum_list[i] += areas_list[j][i]
+            areas_list.reverse()
+            weighted_out_list = self.forward_single_liif_high(cell_bias_list, sampler, sampler_dict, unfold_feats,
+                                                             image_shape, sampled_delta_list,
+                                                             areas_list, area_sum_list)
+            # trilinear interpolation to get the interpolated features for liif mlp
+            # direct return the results as tuples, and this will be decoupled in the liif mlp
+
+            # reorganize the weighted out list and sum
+            sum_out_list = [sum(weighted_outs) for weighted_outs in zip(*weighted_out_list)]
+            final_out_list = []
+            # sum_out_list = [0, ] * 3  # only for debug the low freq only forwarding
+            for mae_feats, sampled_delta, sum_out in zip(aggregated_mae_feats_multi_views, sampled_middle_delta_list[0], sum_out_list):
+                final_out = sum_out * self.high_weight + self.mlp_low.forward_low_freq_simple(mae_feats, sampled_delta=sampled_delta)
+                final_out_list.append(final_out)
+                # del mae_feats, low_freq, final_out
+                # torch.cuda.empty_cache()
+            return final_out_list
         elif self.point_aggregation_type == "lte":
             # follow the lte paper, and concat the features of eight nearest feature points, with corresponding delta as additional features
             # when forwarding, split and forward for eight times, and then weighted add
             # the weighted add is implemented in the forward function, and the weight is the area of the corresponding triangle
             # only use the aggregated mae feats for each view
-
             # unfold the mae_feats before sampling
             B, C, H, W, D = mae_feats.shape
             unfold_feats_A = self.unfold_A(mae_feats).view(B, -1 , H, W, D) # this version use mae_feats for low branch, and use the unfolded mae_feats for high branch
@@ -390,6 +476,18 @@ class FeatureProcessor(nn.Module):
 
     def __call__(self, *args, **kwargs):
         return self.forward(*args, **kwargs)
+
+    def forward_single_liif_high(self, cell_bias_list, sampler, sampler_dict, unfold_feats, image_shape, sampled_delta_list, areas_list, area_sum_list):
+        weighted_out_list = []
+        for bias, sampled_deltas, areas in zip(cell_bias_list, sampled_delta_list, areas_list):
+             sampled_feats = sampler.interpolate_sampled_feats(unfold_feats, size=image_shape,
+                                                               sampler_dict=sampler_dict, bias=bias,
+                                                               nearest=True,
+                                                               padding_mode="zeros",
+                                                               clamp=True)  # a list of 3
+             weighted_outs = self.mlp_high.forward_high_freq_simple(sampled_feats, sampled_deltas, areas, area_sum_list)
+             weighted_out_list.append(weighted_outs)
+        return weighted_out_list
 
     def forward_single_lte_high(self, cell_bias_list, sampler, sampler_dict, unfold_feats_A, unfold_feats_f, image_shape, sampled_delta_list, areas_list, area_sum_list):
         weighted_out_list = []

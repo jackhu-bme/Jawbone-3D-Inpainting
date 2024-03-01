@@ -3,6 +3,8 @@ import torch
 from tqdm import tqdm
 import numpy as np
 
+import torch.nn.functional as F
+
 
 class SimpleMLP(nn.Module):
     def __init__(self, config):
@@ -119,7 +121,9 @@ class LteMLP(SimpleMLP):
         self.A_net = self.create_linear(config["A_net"])
         self.f_net = self.create_linear(config["f_net"])
         self.low_freq_net = self.create_linear(config["low_freq_net"])
-        self.phase = self.create_phase(config.get("phase", None))
+        phase_config = config.get("phase", None)
+        self.phase = self.create_phase(phase_config)
+        self.clip_phase = phase_config.get("clip_phase", False) if phase_config is not None else False
 
 
     @staticmethod
@@ -163,7 +167,10 @@ class LteMLP(SimpleMLP):
                 x = torch.matmul(f, sampled_delta).squeeze(-1).squeeze(1) # [B * H * W * D, 128]
                 x = x.contiguous().view(B, H, W, D, -1).permute(0, 4, 1, 2, 3)  # [B, 128, H, W, D]
                 if self.phase:
-                    phase = self.phase.unsqueeze(0).unsqueeze(-1).unsqueeze(-1).unsqueeze(-1)
+                    if self.clip_phase:
+                        phase = (F.tanh(self.phase) * 2 * np.pi).unsqueeze(0).unsqueeze(-1).unsqueeze(-1).unsqueeze(-1)
+                    else:
+                        phase = self.phase.unsqueeze(0).unsqueeze(-1).unsqueeze(-1).unsqueeze(-1)
                     sin_x, cos_x = torch.sin(np.pi * x + phase), torch.cos(np.pi * x + phase)
                 else:
                     sin_x, cos_x = torch.sin(np.pi * x), torch.cos(np.pi * x)
@@ -204,7 +211,10 @@ class LteMLP(SimpleMLP):
             x = torch.matmul(f, sampled_delta).squeeze(-1).squeeze(1)  # [B * H * W * D, 128]
             x = x.contiguous().view(B, H, W, D, -1).permute(0, 4, 1, 2, 3)  # [B, 128, H, W, D]
             if self.phase is not None:
-                phase = self.phase.unsqueeze(0).unsqueeze(-1).unsqueeze(-1).unsqueeze(-1)
+                if self.clip_phase:
+                    phase = (F.tanh(self.phase) * 2 * np.pi).unsqueeze(0).unsqueeze(-1).unsqueeze(-1).unsqueeze(-1)
+                else:
+                    phase = self.phase.unsqueeze(0).unsqueeze(-1).unsqueeze(-1).unsqueeze(-1)
                 sin_x, cos_x = torch.sin(np.pi * x + phase), torch.cos(np.pi * x + phase)
             else:
                 sin_x, cos_x = torch.sin(np.pi * x), torch.cos(np.pi * x)
@@ -222,4 +232,61 @@ class LteMLP(SimpleMLP):
         return low_freq_out
 
 
+class FourierEmbedder:
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.embed_fns = self.get_embed_fns()
 
+    @staticmethod
+    def create_single_fn(f_fn, freq):
+        return lambda x: f_fn(x * freq)
+
+    def get_embed_fns(self, include_input=True):
+        max_freq_log2 = self.config["max_freq_log2"]
+        num_freqs = self.config["num_freqs"]
+        periodic_fns = [torch.sin, torch.cos]
+        freq_bands = 2. ** torch.linspace(0., max_freq_log2, steps=num_freqs)
+        embed_fns = []
+        if include_input:
+            embed_fns.append(lambda x: x)
+        for freq in freq_bands:
+            for p_fn in periodic_fns:
+                embed_fns.append(self.create_single_fn(p_fn, freq))
+
+        return embed_fns
+
+    def embed_rel_coords(self, rel_coords):
+        return torch.cat([fn(rel_coords) for fn in self.embed_fns], dim=1)
+
+
+
+class LiifMLP(SimpleMLP):
+    def __init__(self, config):
+        nn.Module.__init__(self)    # avoid the init of SimpleMLP
+        self.config = config
+        self.mlp = self.create_mlp(config["mlp"])
+        self.embedder = FourierEmbedder(config["mlp"]["embedder"])
+
+
+    @staticmethod
+    def create_linear(config):
+        return nn.Linear(config["in_channels"], config["out_channels"], bias=config["bias"])
+
+
+    def forward_high_freq_simple(self, sampled_feats, sampled_deltas, areas, area_sum_list):
+        # input a list of 3 ( one element set within a list of 8), represent one bias (nearest point) result
+        weighted_out_sub_list = []
+        for sampled_feat, sampled_delta, area, area_sum in zip(sampled_feats, sampled_deltas, areas, area_sum_list):
+            embedded_deltas = self.embedder.embed_rel_coords(sampled_delta)
+            inp = torch.cat([sampled_feat, embedded_deltas], dim=1)
+            out = self.forward_single_tensor(inp)
+            weighted_out_sub_list.append(area * out / area_sum)
+        return weighted_out_sub_list
+
+
+    def forward_low_freq_simple(self, sampled_feat, sampled_delta):
+        embedded_deltas = self.embedder.embed_rel_coords(sampled_delta)
+        inp = torch.cat([sampled_feat, embedded_deltas], dim=1)
+        low_freq_out = self.forward_single_tensor(inp)
+        return low_freq_out
