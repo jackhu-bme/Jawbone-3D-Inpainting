@@ -623,6 +623,67 @@ class Inpaint3DModel(pl.LightningModule):
 
         self.validation_epochs += 1
 
+    def on_test_epoch_start(self) -> None:
+        torch.cuda.empty_cache()
+        return super().on_validation_epoch_start()
+
+
+    def test_step(self, batch, batch_idx):
+        batch = self.add_info_in_batch(batch)
+        assert batch["image"].shape[1] == 1, "currently only support single channel image"
+        assert batch["image"].shape[0] == 1, "currently only support single image in the batch when validation"
+        self.mae.eval()
+        self.G.eval()
+        self.D.eval()
+        with torch.no_grad():
+            # todo: check this mae function, make sure the "masked_image" is used as input, not the "image"! avoid the data leaking!
+            batch = self.mae.forward_batch_return_feature(batch, mae_feature_type=self.mae_config["mae_feature_type"],
+                                                          fake_forward=self.mae_config["debug_without_mae"])
+            # the type can be single or multiple, and will be used in the generator according to its needed type
+            outs = self.G.forward_test(batch)
+            batch['outs'] = outs
+            # metric_dict = self.cal_metrics(batch)
+            # for saving the generated image, masked image and the original image
+            out_processed = self.post_process(outs, **self.config["ValOptions"]["post_process"])
+            ori_image_processed = self.post_process(batch['image'], **self.config["ValOptions"]["post_process"])
+            masked_image_processed = self.post_process(batch['image'] * (1 - batch['mask']), **self.config["ValOptions"]["post_process"])
+            combined_image = batch['image'].cuda() * (1 - batch['mask'].cuda()) + outs.cuda() * batch['mask'].cuda()
+            combined_image_processed = self.post_process(combined_image, **self.config["ValOptions"]["post_process"])
+            result_tuple = (out_processed, ori_image_processed, masked_image_processed, combined_image_processed)
+            name_tuple = (f"_gen_step_{self.global_step}", f"_ori_step_{self.global_step}", f"_masked_step_{self.global_step}", f"_combined_step_{self.global_step}")
+            # todo: calculate the metrics, currently only the l2 distance
+            # todo: save folder add the prefix of training step currently
+            # if self.validation_save_img_freq > 0 and self.validation_epochs % self.validation_save_img_freq == 0:
+            self.save_batch(result_tuple, name_tuple)
+            print(f"finish testing for batch {batch_idx}")
+            # self.validation_step_outputs.append(metric_dict)
+        # return metric_dict
+
+
+    # def on_test_epoch_end(self):
+    #     return super().on_validation_epoch_end()
+        # combine the statistics of the validation results
+        # cal the mean of each metric
+        # l1_loss_list = [self.validation_step_outputs[i]['l1'] for i in range(len(self.validation_step_outputs))]
+        # l1_loss_mean = torch.stack(l1_loss_list).mean()
+        # pcp_loss_0_list = [self.validation_step_outputs[i]['pcp_0'] for i in range(len(self.validation_step_outputs))]
+        # pcp_loss_0_mean = torch.stack(pcp_loss_0_list).mean()
+        # pcp_loss_1_list = [self.validation_step_outputs[i]['pcp_1'] for i in range(len(self.validation_step_outputs))]
+        # pcp_loss_1_mean = torch.stack(pcp_loss_1_list).mean()
+        # pcp_loss_2_list = [self.validation_step_outputs[i]['pcp_2'] for i in range(len(self.validation_step_outputs))]
+        # pcp_loss_2_mean = torch.stack(pcp_loss_2_list).mean()
+        # # log the metrics
+        # if self.logger:
+        #     self.log_dict({'val/l1': l1_loss_mean, 'val/pcp_0': pcp_loss_0_mean, 'val/pcp_1': pcp_loss_1_mean, 'val/pcp_2': pcp_loss_2_mean}, sync_dist=True)
+        #
+        # # make the networks into train mode after validation
+        # self.G.train()
+        # self.D.train()
+        #
+        # self.validation_step_outputs.clear()  # free memory
+        #
+        # self.validation_epochs += 1
+
 
     def configure_optimizers(self):
         opt_args = self.config['Optimizer']
