@@ -63,6 +63,8 @@ class Inpaint3DModel(pl.LightningModule):
         self.eval_path = os.path.join(self.out_path, "validation")
         self.model_path = os.path.join(self.out_path, "models")
 
+        self.debug_representation = self.config.get("debug_representation", False)
+
         os.makedirs(self.sample_path, exist_ok=True)
         os.makedirs(self.eval_path, exist_ok=True)
         os.makedirs(self.model_path, exist_ok=True)
@@ -101,8 +103,8 @@ class Inpaint3DModel(pl.LightningModule):
 
         self.validation_save_img_freq = self.config["Options"].get("validation_save_img_freq", 10)
 
-    @staticmethod
-    def add_info_in_batch(batch):
+
+    def add_info_in_batch(self, batch):
         """
         add the image shape info and the device in the batch, [B, C, H, W, D]
         plus, mask the image for the masked region
@@ -113,6 +115,8 @@ class Inpaint3DModel(pl.LightningModule):
         batch["batch_shape"] = batch_shape
         batch["image_shape"] = batch_shape[2:]
         batch["device"] = batch["image"].device
+        if self.debug_representation:
+            batch["mask"] = torch.zeros_like(batch["mask"]) # masking non area!
         batch["masked_image"] = batch["image"] * (1 - batch["mask"])
         return batch
 
