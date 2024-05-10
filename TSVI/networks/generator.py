@@ -4,7 +4,7 @@ import torch
 from .encoder import TSVI3DEncoder
 from .sampler import CombinedRandomSampler, SliceSampler
 from .embedder import FourierEmbedder
-from .mlp import SimpleMLP, LteMLP
+from .mlp import SimpleMLP, LteMLP, IterMLP
 from tqdm import tqdm
 
 
@@ -44,6 +44,8 @@ def create_mlp_decoder(config):
         return LteMLP(config)
     elif config["type"] == "Identity":
         return nn.Identity()
+    elif config["type"] == "IterMLP":
+        return IterMLP(config)
     else:
         raise NotImplementedError
 

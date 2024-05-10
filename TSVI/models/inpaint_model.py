@@ -167,6 +167,7 @@ class Inpaint3DModel(pl.LightningModule):
         # the batch contained mae feature maps in items["mae_feats"]
         loss_dict = dict()
         log_dict_g = dict()
+        torch.cuda.empty_cache()
         loss_G_all = torch.tensor(0.0, device=items['image'].device)
         _, sampled_gen_img_list = self.run_G(items)
         sampled_mask_list = items["sampled_mask_list"]
