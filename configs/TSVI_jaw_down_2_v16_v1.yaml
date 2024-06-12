@@ -169,7 +169,7 @@ model:
           FeatureAggregation: EndOnly # also support LastOnly, todo: support all concat with level embedding/ with level start/end token
           PointAggregation: Interpolation # todo: support other aggregation methods, like concat the feature and distance
     MLPDecoder:
-      type: IterMLP
+      type: IterUncMLP
       batch_point_num: 100000
       in_channels: 331 # 12 * 6(sin, cos) + 3(xyz) + 256(aggregated)
       activation_type: ReLU
@@ -177,7 +177,7 @@ model:
       norm_type: BatchNorm
       middle_channels: 64 # coordfill 2d use only 64, todo: tune if 3d network needs more
       num_layers: 5
-      num_outs: 1 # output intensity only
+      num_outs: 2 # output intensity and uncertainty map
     Ema_update:
       use_ema: false
       ema_decay: 0.95

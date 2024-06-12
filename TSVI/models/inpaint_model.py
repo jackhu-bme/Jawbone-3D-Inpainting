@@ -173,7 +173,14 @@ class Inpaint3DModel(pl.LightningModule):
         log_dict_g = dict()
         torch.cuda.empty_cache()
         loss_G_all = torch.tensor(0.0, device=items['image'].device)
-        _, sampled_gen_img_list = self.run_G(items)
+        _, sampled_gen_out_list = self.run_G(items)
+        # split the return into gen_img_list and gen_unc_list
+        if sampled_gen_out_list[0].shape[1] >= 2:
+            sampled_gen_img_list = [out[:, 0:1, :, :, :] for out in sampled_gen_out_list]
+            sampled_gen_unc_list = [out[:, 1:2, :, :, :] for out in sampled_gen_out_list]
+        else:
+            sampled_gen_img_list = sampled_gen_out_list
+            sampled_gen_unc_list = [None, ] * len(sampled_gen_img_list)
         sampled_mask_list = items["sampled_mask_list"]
         # sampled image/mask has shape: (B * slice_dim, C, h_0, w_0) * 3; h0, w0 is the original slice/patch size of the image except for the "slice_dim"
         self.sampled_gen_img_list = sampled_gen_img_list    # this way of storing gen image is ugly, todo: find a better way
@@ -212,9 +219,13 @@ class Inpaint3DModel(pl.LightningModule):
         # L1 loss
         if self.loss_config['l1']['use_l1']:
             l1_loss_total = 0.
-            for sampled_gen_img, sampled_image, sampled_mask in zip(sampled_gen_img_list, sampled_image_list,
-                                                                    sampled_mask_list): # directly use l1 loss in the 3d space
+            for sampled_gen_img, sampled_image, sampled_mask, sampled_unc in zip(sampled_gen_img_list, sampled_image_list,
+                                                                                 sampled_mask_list, sampled_gen_unc_list):
+                # directly use l1 loss in the 3d space
                 per_pixel_l1 = F.l1_loss(sampled_gen_img, sampled_image, reduction='none')
+                if sampled_unc is not None and self.loss_config['l1']['use_unc']:
+                    # referred from: https://github.com/Ha0Tang/SelectionGAN/tree/master/selectiongan_v2
+                    per_pixel_l1 = per_pixel_l1 / (sampled_unc + 1e-6) + torch.log(sampled_unc)
                 l1_mask = sampled_mask * self.loss_config['l1']['weight_missing'] + (1 - sampled_mask) * self.loss_config['l1'][
                     'weight_known']
                 l1_loss = (per_pixel_l1 * l1_mask).mean()
@@ -304,6 +315,13 @@ class Inpaint3DModel(pl.LightningModule):
             batch = self.mae.forward_batch_return_feature(batch, mae_feature_type=self.mae_config["mae_feature_type"], fake_forward=self.mae_config["debug_without_mae"])
         self.G.eval()
         out_list, sampler_dict, sampled_coord_embeddings = self.G.forward_sub_batch(batch, sampler_dict=sampler_dict)
+        if out_list[0].shape[1] >= 2:
+            print(f"When visualizing, the output has {out_list[0].shape[1]} channels, split the first channel as the out, the second as uncertainty")
+            # split the first channel as the out, the second as uncertainty
+            unc_list = [out[:, 1:2, :, :, :] for out in out_list]
+            out_list = [out[:, 0:1, :, :, :] for out in out_list]
+        else:
+            unc_list = None
         sampler = sampler_dict["sampler_obj"]
         sampled_image_list = sampler.sample_by_dict(batch['image'], sampler_dict)
         sampled_mask_list = sampler.sample_by_dict(batch['mask'], sampler_dict)
@@ -315,7 +333,9 @@ class Inpaint3DModel(pl.LightningModule):
 
         # visualization, wandb log the images
         [image_list, masked_image_list, out_list, combined_out_list] = map(self.post_process_slices, [sampled_image_list, masked_image_list, out_list, combined_out_list])
-        axial_image_vis_dict, coronal_image_vis_dict, sagittal_image_vis_dict = self.visualize_inpaint_image(image_list, masked_image_list, out_list, combined_out_list)
+        if unc_list is not None:
+            unc_list = self.post_process_slices(unc_list)
+        axial_image_vis_dict, coronal_image_vis_dict, sagittal_image_vis_dict = self.visualize_inpaint_image(image_list, masked_image_list, out_list, combined_out_list, unc_list)
         for key in axial_image_vis_dict.keys():
             self.logger.experiment.log({f"axial_{key}": [wandb.Image(axial_image_vis_dict[key], caption=f"axial_{key}")]}, step=self.global_step)
             self.logger.experiment.log({f"coronal_{key}": [wandb.Image(coronal_image_vis_dict[key], caption=f"coronal_{key}")]}, step=self.global_step)
@@ -324,7 +344,7 @@ class Inpaint3DModel(pl.LightningModule):
 
 
     @staticmethod
-    def visualize_inpaint_image(image_list, masked_image_list, out_list, combined_out_list):
+    def visualize_inpaint_image(image_list, masked_image_list, out_list, combined_out_list, unc_list=None):
         """
 
         :param image_list: [axial_image_list, coronal_image_list, sagittal_image_list],
@@ -332,11 +352,16 @@ class Inpaint3DModel(pl.LightningModule):
         :param masked_image_list:
         :param out_list:
         :param combined_out_list:
+        :param unc_list: the list of uncertainty, [axial_unc_list, coronal_unc_list, sagittal_unc_list]
         :return:
         """
         axial_vis_list = [image_list[0], masked_image_list[0], out_list[0], combined_out_list[0]]
         coronal_vis_list = [image_list[1], masked_image_list[1], out_list[1], combined_out_list[1]]
         sagittal_vis_list = [image_list[2], masked_image_list[2], out_list[2], combined_out_list[2]]
+        if unc_list is not None:
+            axial_vis_list.append(unc_list[0])
+            coronal_vis_list.append(unc_list[1])
+            sagittal_vis_list.append(unc_list[2])
         n_channels = axial_vis_list[0].shape[1]
         if n_channels != 1:
             warnings.warn(f"the number of channels in the image is {n_channels}, only the first channel is visualized")

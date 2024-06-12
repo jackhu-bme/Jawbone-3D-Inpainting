@@ -144,6 +144,45 @@ class IterMLP(SimpleMLP):
         return out
 
 
+class IterUncMLP(SimpleMLP):
+    def __init__(self, config):
+        super().__init__(config)
+        self.config = config
+        self.mlp = self.create_mlp(config)
+        self.batch_point_num = config["batch_point_num"]
+        self.add_unc = True  # tag to indicate the output has uncertainty
+
+    def forward_single_tensor(self, sampled_feats):
+        B, C, H, W, D = sampled_feats.shape
+        # transfer H, W, D to B dimension
+        sampled_feats = sampled_feats.view(B, C, -1).permute((0, 2, 1))  # [B, N, C]
+        point_feats = sampled_feats.reshape(-1, C)  # [B * N, C]
+        out = self.forward_iter(point_feats) # [B * N, C_out]
+        out = out.view(B, -1, self.config["num_outs"]).permute((0, 2, 1))  # [B, C_out, N]
+        # transfer N to H, W, D dimension
+        out = out.view(B, self.config["num_outs"], H, W, D)
+        return out
+        # # split on the C dimension to get the out and unc
+        # out, unc = out.split([self.config["num_outs"] - 1, 1], dim=1)
+        # return out, unc
+
+    def forward_iter(self, point_feats):
+        n_iters = int(np.ceil(point_feats.shape[0] / self.batch_point_num))
+        result_list = []
+        for i in range(n_iters):
+            start_idx = i * self.batch_point_num
+            end_idx = min((i + 1) * self.batch_point_num, point_feats.shape[0])
+            result_list.append(self.forward_single_iter(point_feats[start_idx:end_idx]))
+        return torch.cat(result_list, dim=0)
+
+    def forward_single_iter(self, point_feats):
+        out = self.mlp(point_feats)
+        return out
+
+
+
+
+
 class LteMLP(SimpleMLP):
     def __init__(self, config):
         nn.Module.__init__(self)    # avoid the init of SimpleMLP
