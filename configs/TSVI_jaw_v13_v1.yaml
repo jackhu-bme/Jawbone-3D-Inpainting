@@ -85,12 +85,21 @@ datamodule:
 
 model:
   PretrainedMAE3D:
+<<<<<<< HEAD
     pretrained_path: ./MAE3d/pretrained_weights/strong_aug_jaw/checkpoint_0189.pth.tar
     debug_without_mae: false
     mae_feature_type: single_with_intensity # single, multi, none, single_with_intensity
     roi_x: 512
     roi_y: 512
     roi_z: 448
+=======
+    pretrained_path: ./MAE3d/pretrained_weights/strong_aug_bone/checkpoint_0799.pth.tar
+    debug_without_mae: false
+    mae_feature_type: single_with_intensity # single, multi, none, single_with_intensity
+    roi_x: 512
+    roi_y: 192
+    roi_z: 192
+>>>>>>> b32511f66bd456799e51af7d565548eacf6f870f
     arch: vit_base
     enc_arch: MAEViTEncoder
     dec_arch: MAEViTDecoder
@@ -113,16 +122,16 @@ model:
         type: CombinedRandomSampler
         Sampler_list:
           - type: SliceSampler
-            n_layers_each_view: [ 1, 1, 1 ]
+            n_layers_each_view: [ 10, 10, 10 ]
             align_corners: false
           - type: Patch3DSampler
             tag: patch
-            patch_size: [ 32, 32, 32 ]
+            patch_size: [ 96, 96, 96 ]
             align_corners: false
         Prob_list: [ 0.5, 0.5 ]
       testing:
         type: SliceSampler
-        test_batch_size: 1 # tune according to the gpu memory
+        test_batch_size: 4 # tune according to the gpu memory
         align_corners: false
     CoordEmbedder:
       type: FourierEmbedder
