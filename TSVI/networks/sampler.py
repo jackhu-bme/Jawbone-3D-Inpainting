@@ -493,7 +493,7 @@ class Patch3DSampler(nn.Module):
     def sample_by_dict(self, images, sampler_dict):
         B, C, H, W, D = images.shape
         assert sampler_dict["type"] == "Patch3DSampler"
-        assert sampler_dict["image_shape"] == (H, W, D)
+        assert sampler_dict["image_shape"] == (H, W, D), f"image shape {images.shape[2:]} should be consistent with the sampler_dict image shape {sampler_dict['image_shape']}"
         if sampler_dict["patch_size"] != self.patch_size:
             warnings.warn(f"The patch size: {sampler_dict['patch_size']} of the sampler is different from the input patch size: {self.patch_size}, the input patch size will be used.")
             # warnings.warn("The patch size of the sampler is different from the input patch size, the input patch size will be used.")
