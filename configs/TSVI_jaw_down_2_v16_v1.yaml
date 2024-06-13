@@ -85,7 +85,7 @@ datamodule:
 
 model:
   PretrainedMAE3D:
-    pretrained_path: ./MAE3d/pretrained_weights/strong_aug_jaw_down_2/checkpoint_0154.pth.tar
+    pretrained_path: ./MAE3d/pretrained_weights/strong_aug_jaw_down_2/checkpoint_0199.pth.tar
     debug_without_mae: false
     mae_feature_type: single_with_intensity # single, multi, none, single_with_intensity
     roi_x: 256
@@ -211,6 +211,7 @@ model:
       use_l1: True
       weight_missing: 2.0
       weight_known: 10.0
+      use_unc: True
     pcp:
       test_batch_size: 8
       combine: False
@@ -273,14 +274,14 @@ trainer:
   logging_every: 10
   total_step: 1000000
   train_precision: 32 # todo: 16-fixed in the future
-  watch_model_freq: 500 # use wandb to watch the model every 500 steps, 0 to disable
+  watch_model_freq: 10000 # use wandb to watch the model every 10000 steps, 0 to disable
 
 
 
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
-  gpus: [0, 1]
+  gpus: [0, 1, 2, 3]
   torch_float32_mul_precision: medium
 
 

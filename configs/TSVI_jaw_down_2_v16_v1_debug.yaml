@@ -268,7 +268,7 @@ model:
 
 
 trainer:
-  fast_dev_run: true
+  fast_dev_run: false
   eval_epoch: 50  # sample more frequently but total validation is done less frequently
   ckpt_epoch: 50
   logging_every: 10

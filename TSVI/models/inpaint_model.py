@@ -554,7 +554,7 @@ class Inpaint3DModel(pl.LightningModule):
                 gen_img_tmp = self.loss_pcp.permute_slices(gen_img, slice_dim=dim)
                 ori_img_tmp = self.loss_pcp.permute_slices(ori_img, slice_dim=dim)
                 # todo: support iterative pcp loss in the future, this can use more ratio of data with a more precise pcp loss estimate
-                pcp_loss = self.loss_pcp.forward_slices(gen_img_tmp, ori_img_tmp, convert_channels=True, force_ratio=1.,iterative=True, cal_metrics=True)
+                pcp_loss = self.loss_pcp.forward_slices(gen_img_tmp, ori_img_tmp, convert_channels=True, force_ratio=1., iterative=True, cal_metrics=True)
                 metrics_dict[f'pcp_{dim - 2}'] = pcp_loss
         return metrics_dict
 
@@ -614,7 +614,7 @@ class Inpaint3DModel(pl.LightningModule):
                                                           fake_forward=self.mae_config["debug_without_mae"])
             # the type can be single or multiple, and will be used in the generator according to its needed type
             outs = self.G.forward_test(batch)
-            batch['outs'] = outs
+            batch['outs'] = outs[:, 0:1, :, :, :] # select only the first channel
             metric_dict = self.cal_metrics(batch)
             # for saving the generated image, masked image and the original image
             out_processed = self.post_process(outs, **self.config["ValOptions"]["post_process"])
