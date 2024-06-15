@@ -225,10 +225,15 @@ class Inpaint3DModel(pl.LightningModule):
                 per_pixel_l1 = F.l1_loss(sampled_gen_img, sampled_image, reduction='none')
                 if sampled_unc is not None and self.loss_config['l1']['use_unc']:
                     # referred from: https://github.com/Ha0Tang/SelectionGAN/tree/master/selectiongan_v2
-                    per_pixel_l1 = per_pixel_l1 / (sampled_unc + 1e-6) + torch.log(sampled_unc)
-                l1_mask = sampled_mask * self.loss_config['l1']['weight_missing'] + (1 - sampled_mask) * self.loss_config['l1'][
+                    per_pixel_l1_unc = torch.div(per_pixel_l1, sampled_unc + 1e-8) + torch.log(sampled_unc)
+                    # only consider unc in masked area!
+                    l1_mask_missing = sampled_mask * self.loss_config['l1']['weight_missing']
+                    l1_mask_known = (1 - sampled_mask) * self.loss_config['l1']['weight_known']
+                    l1_loss = (l1_mask_missing * per_pixel_l1_unc + l1_mask_known * per_pixel_l1).mean()
+                else:
+                    l1_mask = sampled_mask * self.loss_config['l1']['weight_missing'] + (1 - sampled_mask) * self.loss_config['l1'][
                     'weight_known']
-                l1_loss = (per_pixel_l1 * l1_mask).mean()
+                    l1_loss = (per_pixel_l1 * l1_mask).mean()
                 l1_loss_total += l1_loss
             loss_G_all += l1_loss_total
             loss_dict['l1'] = l1_loss_total

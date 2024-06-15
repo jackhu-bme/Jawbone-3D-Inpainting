@@ -101,6 +101,8 @@ class SimpleMLP(nn.Module):
             return nn.ReLU(True)
         elif activation_type == "LeakyReLU":
             return nn.LeakyReLU(0.2, True)
+        elif activation_type == "Sigmoid":
+            return nn.Sigmoid()
         else:
             raise NotImplementedError
 
@@ -151,6 +153,14 @@ class IterUncMLP(SimpleMLP):
         self.mlp = self.create_mlp(config)
         self.batch_point_num = config["batch_point_num"]
         self.add_unc = True  # tag to indicate the output has uncertainty
+        self.unc_layer = self.create_unc_layer(config)
+
+    def create_unc_layer(self, config):
+        # only a layer of norm and activation
+        act_layer = self.create_activation_layer(config["unc_activation_type"])
+        norm_layer = self.create_norm_layer(config["unc_norm_type"], 1)
+        return nn.Sequential(norm_layer, act_layer)
+
 
     def forward_single_tensor(self, sampled_feats):
         B, C, H, W, D = sampled_feats.shape
@@ -159,6 +169,11 @@ class IterUncMLP(SimpleMLP):
         point_feats = sampled_feats.reshape(-1, C)  # [B * N, C]
         out = self.forward_iter(point_feats) # [B * N, C_out]
         out = out.view(B, -1, self.config["num_outs"]).permute((0, 2, 1))  # [B, C_out, N]
+        if self.config["num_outs"] >= 2:
+            pred, unc = out.split([self.config["num_outs"] - 1, 1], dim=1)
+            unc = self.unc_layer(unc)
+            # concat back to get the final output
+            out = torch.cat([pred, unc], dim=1)
         # transfer N to H, W, D dimension
         out = out.view(B, self.config["num_outs"], H, W, D)
         return out

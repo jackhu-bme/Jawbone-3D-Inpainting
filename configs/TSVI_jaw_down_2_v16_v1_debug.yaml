@@ -174,6 +174,8 @@ model:
       in_channels: 331 # 12 * 6(sin, cos) + 3(xyz) + 256(aggregated)
       activation_type: ReLU
       out_activation_type: LeakyReLU
+      unc_activation_type: Sigmoid
+      unc_norm_type: BatchNorm
       norm_type: BatchNorm
       middle_channels: 64 # coordfill 2d use only 64, todo: tune if 3d network needs more
       num_layers: 5
@@ -225,9 +227,9 @@ model:
       use_fm: false
       weight: 0.02
     adv:
-      use_adv: True
+      use_adv: false
       type: lsgan # todo: support more type, like lsgan
-      weight: 1.0  # 1/3 as this is for three views total sum
+      weight: 0.0  # 1/3 as this is for three views total sum
       gp_coef: 0.01
       mask_as_fake_target: false # false for single D logits
       allow_scale_mask: true
@@ -268,13 +270,13 @@ model:
 
 
 trainer:
-  fast_dev_run: false
+  fast_dev_run: true
   eval_epoch: 50  # sample more frequently but total validation is done less frequently
   ckpt_epoch: 50
   logging_every: 10
   total_step: 1000000
   train_precision: 32 # todo: 16-fixed in the future
-  watch_model_freq: 500 # use wandb to watch the model every 500 steps, 0 to disable
+  watch_model_freq: 10000 # use wandb to watch the model every 10000 steps, 0 to disable
 
 
 
