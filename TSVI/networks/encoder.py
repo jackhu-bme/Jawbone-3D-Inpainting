@@ -636,6 +636,49 @@ class DoubleFFCDoubleAggregateBottleNeck(nn.Module):
             raise NotImplementedError
 
 
+class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
+    def __init__(self, config):
+        super().__init__(config)
+        self.deconv = self.create_deconv(config["DBADeconv"])
+
+    @staticmethod
+    def create_deconv(config):
+        # up-sample blocks using deconvolution
+        n_blocks = config["num_blocks"]
+        in_channels = config["in_channels"]
+        blocks = []
+        for i in range(n_blocks):
+            out_channels = in_channels // 2
+            blocks.append(nn.Sequential(
+                nn.ConvTranspose3d(in_channels=in_channels, out_channels=out_channels, kernel_size=4, stride=2, padding=1),
+                nn.BatchNorm3d(out_channels),
+                nn.ReLU(True)
+            ))
+            in_channels = out_channels
+        return nn.Sequential(*blocks)
+
+    def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, **kwargs):
+        mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
+        mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
+        ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
+        stage_1_feats = ffc_feats + mae_feats_projected_1
+        # stage 2 is implemented in a residual way
+        ffc_feats_2 = self.ffc2(stage_1_feats + mae_feats_projected_2)
+        stage_2_feats = ffc_feats_2 + stage_1_feats
+        # mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
+        # mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
+        # ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
+        # stage_1_feats = ffc_feats + mae_feats_projected_2
+        # # stage 2 is implemented in a residual way
+        # ffc_feats_2 = self.ffc2(stage_1_feats)
+        # stage_2_feats = ffc_feats_2 + stage_1_feats
+        up_sampled_feats = self.deconv(stage_2_feats)
+        if self.use_mae_intensities:
+            mae_intensities = kwargs["mae_intensities"]
+        else:
+            mae_intensities = None
+        aggregated_feats = self.feature_processor(up_sampled_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, use_mae_intensities=self.use_mae_intensities, mae_intensities=mae_intensities)
+        return aggregated_feats
 
 
 
@@ -655,6 +698,8 @@ def create_bottle_neck(config):
         return FFCDoubleAggregateBottleNeck(config)
     elif config["type"] == "2FFC2Aggregate":
         return DoubleFFCDoubleAggregateBottleNeck(config)
+    elif config["type"] == "DBADeconv":
+        return DBADeconvBottleNeck(config)
     else:
         raise NotImplementedError
 
