@@ -280,6 +280,7 @@ model:
       ema_range: ['encoder']  # update encoder only
     # default use the slice sampler, sample slices from each view to show the inpainting results
     sample_period: 200
+    N_accumulate: 4
   ValOptions:
     validation_save_img_freq: 10
     post_process:

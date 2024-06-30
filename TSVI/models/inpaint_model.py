@@ -86,14 +86,13 @@ class Inpaint3DModel(pl.LightningModule):
         # if self.loss_config.get("pcp", {"weight": 0})['weight'] > 0:
         pcp_loss_config = self.loss_config['pcp'].copy()
         self.loss_pcp = ResNetPL(**pcp_loss_config).to(self.device)
-        # else:
-        #     self.loss_pcp = None
-
 
         self.g_opt_state = None
         self.d_opt_state = None
 
         self.ema_config = self.config['Options']['ema']
+
+        self.N_accumulate = self.config["Options"].get("N_accumulate", 1)
 
         self.saver = nifti_saver.NiftiSaver(output_dir=self.eval_path, output_postfix="", separate_folder=False)
 
@@ -472,14 +471,16 @@ class Inpaint3DModel(pl.LightningModule):
         if not self.return_list:
             d_opt.zero_grad()
             self.manual_backward(loss_d)
-            d_opt.step()
-            d_sch.step()
+            if batch_idx % self.N_accumulate == 0:
+                d_opt.step()
+                d_sch.step()
         else:
             d_opt.zero_grad()
             for loss_d_i in loss_d:
                 self.manual_backward(loss_d_i)
-            d_opt.step()
-            d_sch.step()
+            if batch_idx % self.N_accumulate == 0:
+                d_opt.step()
+                d_sch.step()
 
         loss_dict = self.combine_g_d_loss_dict(loss_dict_g, loss_dict_d, log_dict_g, log_dict_d)
         train_loss_dict = add_prefix_to_keys(loss_dict, 'train/')
