@@ -512,11 +512,220 @@ class Patch3DSampler(nn.Module):
         return sampled_image_list
 
 
+class LowRes3DSampler(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.down_scale_factor = config["down_scale_factor"]
+        self.shape_freq_buffer_dict = defaultdict(int)
+        self.shape_coords_buffer_dict = defaultdict(None)
+        self.buffer_max_size = config.get("buffer_max_size", 8)
+        self.align_corners = config.get("align_corners", False)
+
+    def sample(self, batch_shape):
+        """
+        sample and return only the random sample dict
+        :param batch_shape:
+        :return:
+        """
+        [start_h, start_w, start_d] = self.gen_random_start_index(batch_shape, self.down_scale_factor)
+        # generate the sampler dict
+        sampler_dict = {"sampler_obj": self, "type": "LowRes3DSampler", "start_index": [start_h, start_w, start_d],
+                        "down_scale_factor": self.down_scale_factor, "batch_shape": batch_shape, "image_shape": batch_shape[2:]}
+        # the start_h, start_w, and start_d means the starting index of the low-res image from the high-res image
+        return sampler_dict
+
+    @staticmethod
+    def gen_random_start_index(batch_shape, down_scale_factor):
+        B, C, H, W, D = batch_shape
+        assert isinstance(down_scale_factor, int) and down_scale_factor > 1
+        start_h = torch.randint(0, down_scale_factor, (B,))
+        start_w = torch.randint(0, down_scale_factor, (B,))
+        start_d = torch.randint(0, down_scale_factor, (B,))
+        return [start_h, start_w, start_d]
+
+    @staticmethod
+    def pack_sampler_dict(sampler_dict):
+        sampler_dict.pop("sampler_obj")
+        sampler_dict["start_index"] = torch.tensor(sampler_dict["start_index"])
+        sampler_dict["down_scale_factor"] = torch.tensor(sampler_dict["down_scale_factor"])
+        sampler_dict["batch_shape"] = torch.tensor(sampler_dict["batch_shape"])
+        sampler_dict["image_shape"] = torch.tensor(sampler_dict["image_shape"])
+        return sampler_dict
+
+    def unpack_sampler_dict(self, sampler_dict):
+        sampler_dict["sampler_obj"] = self
+        sampler_dict["type"] = sampler_dict["type"][0]
+        # ugly implementation due to the sampler_dict format is [(B,), (B,), (B,)], and the original start_index after data loading is (B, 3)
+        # so need to permute the start_index to (3, B) and split it into 3 tensors
+        sampler_dict["start_index"] = [index.squeeze(0) for index in
+                                       sampler_dict["start_index"].permute((1, 0)).split(1, dim=0)]
+        # sampler_dict["start_index"] = sampler_dict["start_index"][0]
+        sampler_dict["down_scale_factor"] = sampler_dict["down_scale_factor"][0].tolist()
+        sampler_dict["batch_shape"] = tuple(sampler_dict["batch_shape"][0].tolist())
+        sampler_dict["image_shape"] = tuple(sampler_dict["image_shape"][0].tolist())
+        return sampler_dict
+
+    def sample_image(self, image_shape):
+        # sent in image shape: (C, H, W, D)
+        batch_shape = (1, *image_shape)
+        return self.sample(batch_shape)
+
+    def sample_embedding(self, coords, sampler_dict, embed_fns, device):
+        # coords: [B, c=3, H, W, D]
+        # embed_fns: a list of embedding functions
+        # return the sampled embedding
+        B, c, H, W, D = coords.shape
+        start_h, start_w, start_d = sampler_dict["start_index"]
+        # sample patches first based on start_h/w/d
+        sampled_low_res, _ = self.sampling_on_feats(coords, self.down_scale_factor, random=False, start_h=start_h, start_w=start_w, start_d=start_d, reshape=True)
+        # (B, H_d, W_d, D_d, c=3) shape for sample_low_res_3d_image
+        # embedding the sampled coordinates secondly on the given device
+        sampled_low_res = sampled_low_res.to(device)
+        embed_res = []
+        for embed_fn in embed_fns:
+            s_e_low_res = embed_fn(sampled_low_res)
+            embed_res.append(s_e_low_res)
+        # stack in the channel dim
+        embed_stack = torch.stack(embed_res, dim=1)
+        B, num_fns, H_d, W_d, D_d, c = embed_stack.shape
+        embed_stack = embed_stack.permute((0, 1, 5, 2, 3, 4)).reshape(B, -1, H_d, W_d, D_d)
+        return [embed_stack, embed_stack.clone(), embed_stack.clone()]
+
+
+    def sampling_on_feats(self, input_tensor, down_scale_factor, random=True, start_h=None, start_w=None, start_d=None, reshape=False):
+        B, C, H, W, D = input_tensor.shape
+
+        if random:
+            # randomly generate the start point of sampling
+            [start_h, start_w, start_d] = self.gen_random_start_index(input_tensor.shape, down_scale_factor)
+        else:
+            assert start_h is not None and start_w is not None and start_d is not None
+
+        H_d, W_d, D_d = H // down_scale_factor, W // down_scale_factor, D // down_scale_factor
+
+        # convert the start point to a 1d continuous index range list
+        indices_h = torch.arange(H_d).view(1, H_d).to(input_tensor.device) * down_scale_factor + start_h.view(B, 1).to(input_tensor.device)
+        indices_w = torch.arange(W_d).view(1, W_d).to(input_tensor.device) * down_scale_factor + start_w.view(B, 1).to(input_tensor.device)
+        indices_d = torch.arange(D_d).view(1, D_d).to(input_tensor.device) * down_scale_factor + start_d.view(B, 1).to(input_tensor.device)
+
+        # use torch.gather to sequentially sample the indexes from 3 views
+        # shape change: (B, C, H, W, D) -> (B, C, P, W, D) -> (B, C, P, P, D) -> (B, C, P, P, P) to the final sampled patch
+        sampled_low_res = torch.gather(input_tensor, 2, indices_h.unsqueeze(1).unsqueeze(3).unsqueeze(4).expand(-1, C, -1, W, D))
+        sampled_low_res = torch.gather(sampled_low_res, 3, indices_w.unsqueeze(1).unsqueeze(2).unsqueeze(4).expand(-1, C, H_d, -1, D))
+        sampled_low_res = torch.gather(sampled_low_res, 4, indices_d.unsqueeze(1).unsqueeze(2).unsqueeze(3).expand(-1, C, H_d, W_d, -1))
+
+        if reshape:
+            sampled_low_res = sampled_low_res.permute((0, 2, 3, 4, 1)).contiguous()
+
+        return sampled_low_res, [start_h, start_w, start_d]
+
+
+    def interpolate_sampled_feats(self, feats, size, sampler_dict, return_list=True, nearest=False, bias=None, padding_mode="zeros", clamp=False):
+        """
+        interpolate the sampled feats to the same shape as the before down-sampled feats (image-level actually)
+        :param feats:
+        :param size: the image_shape parameter acquired from the sampler_dict/batch
+        :param sampler_dict: for the Patch3DSampler, "start_index": [start_h, start_w, start_d],  "patch_size": self.patch_size
+        :param return_list: whether to return a list of the same element, for better code in InpaintModel3D
+        :param nearest: whether to use nearest sampling for feature interpolation
+        :param bias: the bias to be added on the rescaled coords
+        :param padding_mode: the padding mode for grid_sample
+        :param clamp: whether to clamp the rescaled coords to [-1, 1]
+        :return:
+
+        """
+        # first generate the re-scaled coordinates of the patches
+        # then sample the feats according to the re-scaled coordinates, get the interpolation results of the feats for the sampled slices
+        B, C, h, w, d = feats.shape
+        device = feats.device
+        H, W, D = size  # image shape
+        assert H % h == 0 and W % w == 0 and D % d == 0, f"image shape {size} should be divisible by the feats shape {feats.shape}"
+
+        start_index = sampler_dict["start_index"]
+        down_scale_factor = sampler_dict["down_scale_factor"]
+
+        if self.shape_freq_buffer_dict[(H, W, D, B, device)] == 0:
+            rescaled_coords = get_rescaled_coords_by_shape((H, W, D, B), device)
+            self.shape_freq_buffer_dict[(H, W, D, B, device)] += 1
+            # when the freq is high but the coords is not stored yet, update the coords:
+            if (H, W, D, B, device) in heapq.nlargest(self.buffer_max_size, self.shape_freq_buffer_dict,
+                                              key=self.shape_freq_buffer_dict.get):
+                self.shape_coords_buffer_dict[(H, W, D, B, device)] = rescaled_coords
+                # delete the previous coords in the buffer with the smallest freq if the buffer is full
+                if len(self.shape_freq_buffer_dict) > self.buffer_max_size:
+                    min_freq_shape = heapq.nsmallest(1, self.shape_freq_buffer_dict, key=self.shape_freq_buffer_dict.get)[0]
+                    if min_freq_shape != (H, W, D, B, device):
+                        del self.shape_coords_buffer_dict[min_freq_shape]
+        else:
+            rescaled_coords = self.shape_coords_buffer_dict[(H, W, D, B, device)]
+            self.shape_freq_buffer_dict[(H, W, D, B, device)] += 1
+
+        if bias is not None:
+            if isinstance(bias, list):
+                bias = torch.tensor(bias, device=rescaled_coords.device)
+            elif isinstance(bias, torch.Tensor):
+                bias = bias.to(rescaled_coords.device)
+            else:
+                raise ValueError("bias should be a list or a tensor")
+            eps_shift = 1e-6
+            rescaled_coords = rescaled_coords + bias.view(1, 3, 1, 1, 1) + eps_shift
+            if clamp:
+                rescaled_coords = torch.clamp(rescaled_coords, -1 + 1e-6, 1 - 1e-6)
+
+        # sample low res image first based on start_h/w/d
+        sampled_low_res_coords, _ = self.sampling_on_feats(rescaled_coords, down_scale_factor, random=False,
+                                                         start_h=start_index[0], start_w=start_index[1],
+                                                         start_d=start_index[2], reshape=True)
+
+        # interpolate the feats using F.grid_sample on gpu
+        sampled_low_res_coords = sampled_low_res_coords.to(feats.device)
+        if not nearest:
+            sampled_low_res_feats = F.grid_sample(feats, sampled_low_res_coords, align_corners=self.align_corners,
+                                                padding_mode=padding_mode)
+        else:
+            sampled_low_res_feats = F.grid_sample(feats, sampled_low_res_coords, align_corners=self.align_corners,
+                                                mode="nearest", padding_mode=padding_mode)
+
+        if return_list:
+            return [sampled_low_res_feats, sampled_low_res_feats.clone(), sampled_low_res_feats.clone()]
+        else:
+            return sampled_low_res_feats
+
+
+    def sampling_on_feats_return_list(self, input_tensor, down_scale_factor, random=True, start_h=None, start_w=None, start_d=None):
+        sampled_low_res, start_index_list = self.sampling_on_feats(input_tensor, down_scale_factor, random, start_h, start_w, start_d)
+        return [sampled_low_res, sampled_low_res.clone(), sampled_low_res.clone()], start_index_list
+
+
+    def sample_by_dict(self, images, sampler_dict):
+        B, C, H, W, D = images.shape
+        assert sampler_dict["type"] == "LowRes3DSampler"
+        assert sampler_dict["image_shape"] == (H, W, D), f"image shape {images.shape[2:]} should be consistent with the sampler_dict image shape {sampler_dict['image_shape']}"
+        if sampler_dict["down_scale_factor"] != self.down_scale_factor:
+            warnings.warn(f"The down_scale_factor: {sampler_dict['down_scale_factor']} of the sampler is different from the input down_scale_factor: {self.down_scale_factor}, the input down_scale_factor will be used.")
+        start_h, start_w, start_d = sampler_dict["start_index"]
+        low_res_tensor_list, _ = self.sampling_on_feats_return_list(images, sampler_dict['down_scale_factor'], random=False, start_h=start_h, start_w=start_w, start_d=start_d)
+        return low_res_tensor_list
+
+    def sample_image_by_dict(self, images, sampler_dict):
+        # images: [C, H, W, D]
+        images = images.unsqueeze(0)
+        sampled_image_list = self.sample_by_dict(images, sampler_dict)
+        # squeeze into image level
+        for i in range(3):
+            sampled_image_list[i] = sampled_image_list[i].squeeze(0)
+        return sampled_image_list
+
+
+
 def create_single_sampler(sub_config):
     if sub_config["type"] == "SliceSampler":
         return SliceSampler(sub_config)
     elif sub_config["type"] == "Patch3DSampler":
         return Patch3DSampler(sub_config)
+    elif sub_config["type"] == "LowRes3DSampler":
+        return LowRes3DSampler(sub_config)
     else:
         raise NotImplementedError
 

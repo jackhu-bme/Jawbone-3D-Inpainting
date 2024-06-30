@@ -91,6 +91,7 @@ class CombinedDiscriminator(nn.Module):
         self.config = config
         self.patch_D = create_discriminator(config["patch_dis"])
         self.slice_D = create_discriminator(config["slice_dis"])
+        self.low_res_D = create_discriminator(config["low_res_dis"])
         self.return_list = config.get("return_list", False)
         self.true_3d = self.patch_D.true_3d
 
@@ -99,12 +100,16 @@ class CombinedDiscriminator(nn.Module):
         # optional input_type: "SliceSampler" or "Patch3DSampler"
         # the input type indicates the data shape type, but no sampling process is contained in discriminator
         # the sampling process is done in the sampler, before fed into the discriminator
-        if input_type == "SliceSampler" or input_type == "Patch3DSampler":
+        if input_type == "SliceSampler" or input_type == "Patch3DSampler" or input_type == "LowRes3DSampler":
             assert isinstance(inputs, list) and len(inputs) == 3, "the input type should be a list of 3 tensors"
             if input_type == "SliceSampler":
                 return self.slice_D(inputs, input_type, coords)
-            else:
+            elif input_type == "Patch3DSampler":
                 return self.patch_D(inputs, input_type, coords)
+            elif input_type == "LowRes3DSampler":
+                return self.low_res_D(inputs, input_type, coords)
+            else:
+                raise NotImplementedError("the input type is not supported")
         else:
             raise NotImplementedError("the input type is not supported")
 
@@ -403,12 +408,12 @@ class NLayerTrue3DDiscriminator(nn.Module):
         return outs_list, mid_feats_list
 
 
-    def forward(self, inputs, input_type="SliceSampler", coords=None):
+    def forward(self, inputs, input_type="Patch3DSampler", coords=None):
         # inputs: (B, C, H, W, D) tensor or a list of 3 tensors, each with shape (B, C, H, W, D)
         # optional input_type: "SliceSampler" or "Patch3DSampler"
         # the input type indicates the data shape type, but no sampling process is contained in discriminator
         # the sampling process is done in the sampler, before fed into the discriminator
-        if input_type == "Patch3DSampler":
+        if input_type == "Patch3DSampler" or input_type == "LowRes3DSampler":
             assert isinstance(inputs, list) and len(inputs) == 3, "the input type should be a list of 3 tensors"
             return self.forward_list(inputs, coords)
         else:

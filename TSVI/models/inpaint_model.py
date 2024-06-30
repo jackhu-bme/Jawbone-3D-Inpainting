@@ -164,6 +164,8 @@ class Inpaint3DModel(pl.LightningModule):
             return True
         elif sampler_type == "Patch3DSampler":
             return False
+        elif sampler_type == "LowRes3DSampler":
+            return False
         else:
             raise NotImplementedError
 
