@@ -456,8 +456,9 @@ class Inpaint3DModel(pl.LightningModule):
 
         g_opt.zero_grad()
         self.manual_backward(loss_g)
-        g_opt.step()
-        g_sch.step()
+        if batch_idx % self.N_accumulate == 0:
+            g_opt.step()
+            g_sch.step()
         ##########################
         # Optimize Discriminator #
         ##########################
