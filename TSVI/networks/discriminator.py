@@ -129,8 +129,20 @@ class NLayer3DDiscriminator(nn.Module):
         self.use_coord_embeddings = config.get("use_coord_embeddings", True)
         self.norm_type = config.get("norm_type", "BatchNorm2D")
         self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm2D", "BN+SN"])
+        self.last_act = self.create_act_layer(config.get("last_act", "None"))
         self.D = self.create_discriminator()
         self.true_3d = False
+
+    @staticmethod
+    def create_act_layer(act_type):
+        if act_type == "None":
+            return nn.Identity()
+        elif act_type == "Sigmoid":
+            return nn.Sigmoid()
+        elif act_type == "Tanh":
+            return nn.Tanh()
+        else:
+            raise NotImplementedError
 
 
     def create_discriminator(self):
@@ -167,6 +179,8 @@ class NLayer3DDiscriminator(nn.Module):
             Conv2d(in_channels=middle_start_channels * 2**n_layers, out_channels=out_channels, kernel_size=kernel_size, stride=1, padding=pad_size, use_spectral_norm=self.use_spectral_norm),
         )
         layers.append(layer)
+        # last activation layer
+        layers.append(self.last_act)
         return nn.Sequential(*layers)
 
     @staticmethod
@@ -252,8 +266,21 @@ class FFCNLayer3DDiscriminator(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
+        self.last_act = self.create_act_layer(config.get("last_act", "None"))
         self.D = self.create_discriminator()
         self.true_3d = False
+
+
+    @staticmethod
+    def create_act_layer(act_type):
+        if act_type == "None":
+            return nn.Identity()
+        elif act_type == "Sigmoid":
+            return nn.Sigmoid()
+        elif act_type == "Tanh":
+            return nn.Tanh()
+        else:
+            raise NotImplementedError
 
     def create_discriminator(self):
         return FFCNLayerDiscriminator(self.config)
@@ -328,8 +355,21 @@ class NLayerTrue3DDiscriminator(nn.Module):
         self.use_coord_embeddings = config.get("use_coord_embeddings", True)
         self.norm_type = config.get("norm_type", "BatchNorm3D")
         self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm3D", "BN+SN"])
+        self.last_act = self.create_act_layer(config.get("last_act", "None"))
         self.D = self.create_discriminator()
         self.true_3d = True
+
+
+    @staticmethod
+    def create_act_layer(act_type):
+        if act_type == "None":
+            return nn.Identity()
+        elif act_type == "Sigmoid":
+            return nn.Sigmoid()
+        elif act_type == "Tanh":
+            return nn.Tanh()
+        else:
+            raise NotImplementedError
 
 
     def create_discriminator(self):
@@ -366,6 +406,8 @@ class NLayerTrue3DDiscriminator(nn.Module):
             Conv3d(in_channels=middle_start_channels * 2**n_layers, out_channels=out_channels, kernel_size=kernel_size, stride=1, padding=pad_size, use_spectral_norm=self.use_spectral_norm),
         )
         layers.append(layer)
+        # last activation layer
+        layers.append(self.last_act)
         return nn.Sequential(*layers)
 
     def forward_simple(self, std_slices):

@@ -727,10 +727,23 @@ class Inpaint3DModel(pl.LightningModule):
     def configure_optimizers(self):
         opt_args = self.config['Optimizer']
         # g_optimizer = torch.optim.Adam(chain(self.G.encoder.parameters(), self.G.mlp_decoder.parameters()), lr=opt_args['g_opt']['lr'],
-        g_optimizer = torch.optim.Adam(chain(self.G.parameters()), lr=opt_args['g_opt']['lr'],
-                                       betas=(opt_args['g_opt']['beta1'], opt_args['g_opt']['beta2']), eps=1e-8)
-        d_optimizer = torch.optim.Adam(self.D.parameters(), lr=opt_args['d_opt']['lr'],
-                                       betas=(opt_args['d_opt']['beta1'], opt_args['d_opt']['beta2']), eps=1e-8)
+        if opt_args['g_opt'].get('type', 'Adam') == 'Adam':
+            g_optimizer = torch.optim.Adam(chain(self.G.parameters()), lr=opt_args['g_opt']['lr'],
+                                           betas=(opt_args['g_opt']['beta1'], opt_args['g_opt']['beta2']), eps=1e-8)
+        # RMSprop
+        elif opt_args['g_opt'].get('type', 'Adam') == 'RMSprop':
+            g_optimizer = torch.optim.RMSprop(chain(self.G.parameters()), lr=opt_args['g_opt']['lr'], alpha=opt_args['g_opt']['alpha'])
+        else:
+            raise NotImplementedError(f"optimizer type {opt_args['g_opt'].get('type', 'Adam')} is not implemented yet!")
+
+        if opt_args['d_opt'].get('type', 'Adam') == 'Adam':
+            d_optimizer = torch.optim.Adam(self.D.parameters(), lr=opt_args['d_opt']['lr'],
+                                           betas=(opt_args['d_opt']['beta1'], opt_args['d_opt']['beta2']), eps=1e-8)
+        elif opt_args['d_opt'].get('type', 'Adam') == 'RMSprop':
+            d_optimizer = torch.optim.RMSprop(self.D.parameters(), lr=opt_args['d_opt']['lr'], alpha=opt_args['d_opt']['alpha'])
+        else:
+            raise NotImplementedError(f"optimizer type {opt_args['d_opt'].get('type', 'Adam')} is not implemented yet!")
+
         # load pre-trained opt params
         if self.g_opt_state is not None:
             g_optimizer.load_state_dict(self.g_opt_state)   # todo: check if g_opt_state is updated in training, for preparation of resuming training
