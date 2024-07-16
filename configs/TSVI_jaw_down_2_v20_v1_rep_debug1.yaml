@@ -123,7 +123,7 @@ model:
             tag: low_res
             down_scale_factor: 4
             align_corners: false
-        Prob_list: [ 1.00, 0.00, 0.00 ]
+        Prob_list: [ 0.00, 1.00, 0.00 ]
       testing:
         type: SliceSampler
         test_batch_size: 4 # tune according to the gpu memory
@@ -317,7 +317,7 @@ trainer:
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
-  gpus: [0, ]
+  gpus: [0, 1]
   torch_float32_mul_precision: medium
 
 
