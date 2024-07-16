@@ -188,7 +188,7 @@ class Inpaint3DModel(pl.LightningModule):
         self.sampled_image_list, sampled_image_list = items["sampled_image_list"], items["sampled_image_list"]
         self.sampled_coord_embeddings, sampled_coord_embeddings = items["sampled_coord_embeddings"], items["sampled_coord_embeddings"]
         self.sampler_dict, sampler_dict = items["sampler_dict"], items["sampler_dict"]
-        gen_logits_list, gen_feats_list = self.D(sampled_gen_img_list, input_type=sampler_dict["type"], coords = sampled_coord_embeddings)
+        gen_logits_list, gen_feats_list = self.D(sampled_gen_img_list, input_type=sampler_dict["type"], coords=sampled_coord_embeddings, masked_img=items["masked_image"] ,sampler_dict=sampler_dict)
         # for gen_logits_list, is a 3-element list, contain [axial_logits, coronal_logits, sagittal_logits]
         # for each logits, is a tensor with shape (B * slice_dim, C, h_6, w_6)
         # for gen_feats list, is a 3-element list of list, contain [axial_feats_list, coronal_feats_list, sagittal_feats_list]
@@ -212,7 +212,7 @@ class Inpaint3DModel(pl.LightningModule):
 
         # feature matching
         if self.loss_config['fm']['use_fm'] > 0 and self.loss_config['fm']['weight']:
-            _, real_feats_list = self.D(sampled_image_list, input_type=sampler_dict["type"], coords = sampled_coord_embeddings)
+            _, real_feats_list = self.D(sampled_image_list, input_type=sampler_dict["type"], coords = sampled_coord_embeddings, masked_img=items["masked_image"] ,sampler_dict=sampler_dict)
             fm_loss = feature_matching_loss(gen_feats_list, real_feats_list, multi_view_mask_list, configs=self.loss_config['fm'], as_patch=as_patch)
             loss_G_all += fm_loss
             loss_dict['fm'] = fm_loss
@@ -246,8 +246,12 @@ class Inpaint3DModel(pl.LightningModule):
         do_GP = do_GP and self.adv_loss_config['gp_coef'] > 0
         for sampled_image in self.sampled_image_list:
             sampled_image.requires_grad_(do_GP)
-        real_logits_list, _ = self.D.forward(self.sampled_image_list, input_type=self.sampler_dict["type"], coords=self.sampled_coord_embeddings)
-        gen_logits_list, _ = self.D.forward([sampled_gen_img.detach() for sampled_gen_img in self.sampled_gen_img_list], input_type=self.sampler_dict["type"], coords=self.sampled_coord_embeddings)
+        real_logits_list, _ = self.D.forward(self.sampled_image_list, input_type=self.sampler_dict["type"],
+                                             coords=self.sampled_coord_embeddings, masked_img=items["masked_image"],
+                                             sampler_dict=items["sampler_dict"])
+        gen_logits_list, _ = self.D.forward([sampled_gen_img.detach() for sampled_gen_img in self.sampled_gen_img_list],
+                                            input_type=self.sampler_dict["type"], coords=self.sampled_coord_embeddings,
+                                            masked_img = items["masked_image"], sampler_dict=items["sampler_dict"])
         dis_real_loss, grad_penalty = discriminator_real_loss(real_batch_list=self.sampled_image_list,
                                                               discr_real_pred_list=real_logits_list,
                                                               gp_coef=self.adv_loss_config['gp_coef'], do_GP=do_GP, configs=self.adv_loss_config)
@@ -288,7 +292,6 @@ class Inpaint3DModel(pl.LightningModule):
                 new_info_dict[key] = ori_info_dict[key][:sub_sample_size]
             batch[info_key] = new_info_dict
         return batch
-
 
     def _sample(self, batch, ratio_tuple=(0.5, ), sub_sample_size=1):
         """
@@ -348,7 +351,6 @@ class Inpaint3DModel(pl.LightningModule):
             self.logger.experiment.log({f"sagittal_{key}": [wandb.Image(sagittal_image_vis_dict[key], caption=f"sagittal_{key}")]}, step=self.global_step)
         self.G.train()
 
-
     @staticmethod
     def visualize_inpaint_image(image_list, masked_image_list, out_list, combined_out_list, unc_list=None):
         """
@@ -383,44 +385,6 @@ class Inpaint3DModel(pl.LightningModule):
             sagittal_vis_img = torchvision.utils.make_grid(sagittal_vis_img, nrow=1, padding=0, pad_value=0)
             sagittal_vis_img_dict[f"channel_{i}"] = sagittal_vis_img.permute(1, 2, 0).to('cpu', torch.uint8).numpy()
         return axial_vis_img_dict, coronal_vis_img_dict, sagittal_vis_img_dict
-
-
-
-    def profile_training_step(self, batch, batch_idx):
-
-        batch = self.add_info_in_batch(batch)
-
-        self.mae.eval()
-        [g_opt, d_opt], [g_sch, d_sch] = self.configure_optimizers()
-        ######################
-        # Optimize Generator #
-        ######################
-        self.G.requires_grad_(True)
-        self.D.requires_grad_(False)
-        with torch.no_grad():
-            batch = self.mae.forward_batch_return_feature(batch, mae_feature_type=self.mae_config["mae_feature_type"],
-                                                          fake_forward=self.mae_config["debug_without_mae"])
-            # the type can be single or multiple, and will be used in the generator according to its needed type
-        loss_g, loss_dict_g, log_dict_g = self.train_G(batch)
-
-        g_opt.zero_grad()
-        loss_g.backward()
-        ##########################
-        # Optimize Discriminator #
-        ##########################
-        self.G.requires_grad_(False)
-        self.D.requires_grad_(True)
-        # processing 1 or multiple layers in train_D
-        loss_d, loss_dict_d, log_dict_d = self.train_D(batch)
-
-        # how did the pl know the loss_d should use d_opt to optimize? not g_opt?
-        # my guess: when config the optimizer, the parameter is given, self.manual_backward, only the d can be optimized when calculating the loss_d
-        d_opt.zero_grad()
-        loss_d.backward()
-
-        loss_dict = self.combine_g_d_loss_dict(loss_dict_g, loss_dict_d, log_dict_g, log_dict_d)
-        train_loss_dict = add_prefix_to_keys(loss_dict, 'train/')
-
 
     def training_step(self, batch, batch_idx):
         """

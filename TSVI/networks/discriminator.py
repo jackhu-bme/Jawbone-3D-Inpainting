@@ -13,8 +13,18 @@ def create_discriminator(config):
         return NLayerTrue3DDiscriminator(config)
     elif config["type"] == "CombinedDiscriminator":
         return CombinedDiscriminator(config)
+    elif config["type"] == "CombinedGLDiscriminator":
+        return CombinedGLDiscriminator(config)
     else:
         return NotImplementedError
+
+
+def create_global_rep_extractor(config):
+    if config["type"] == "Conv3DExtractor":
+        return Conv3DExtractor(config)
+
+
+
 
 
 def spectral_norm(module, mode=True):
@@ -85,6 +95,41 @@ class Conv3d(nn.Module):
         return self.conv(x)
 
 
+class GatedConv3d(nn.Module):
+    def __init__(self, in_channels, out_channels, kernel_size=3, stride=1, padding=1, transpose=False,
+                 use_spectral_norm=False):
+        super(GatedConv3d, self).__init__()
+        self.out_channels = out_channels
+        self.use_spectral_norm = use_spectral_norm
+
+        if transpose:
+            self.conv = nn.ConvTranspose3d(in_channels, out_channels,
+                                           kernel_size=kernel_size, stride=stride,
+                                           padding=padding, bias=not use_spectral_norm)
+            self.gate = nn.ConvTranspose3d(in_channels, out_channels,
+                                           kernel_size=kernel_size, stride=stride,
+                                           padding=padding, bias=not use_spectral_norm)
+        else:
+            self.conv = nn.Conv3d(in_channels, out_channels,
+                                  kernel_size=kernel_size, stride=stride,
+                                  padding=padding, bias=not use_spectral_norm)
+            self.gate = nn.Conv3d(in_channels, out_channels,
+                                  kernel_size=kernel_size, stride=stride,
+                                  padding=padding, bias=not use_spectral_norm)
+
+        if use_spectral_norm:
+            self.conv = spectral_norm(self.conv)
+            self.gate = spectral_norm(self.gate)
+
+        self.sigmoid = nn.Sigmoid()
+
+    def forward(self, x):
+        conv_out = self.conv(x)
+        gate_out = self.sigmoid(self.gate(x))
+        return conv_out * gate_out
+
+
+
 class CombinedDiscriminator(nn.Module):
     def __init__(self, config):
         super().__init__()
@@ -95,7 +140,7 @@ class CombinedDiscriminator(nn.Module):
         self.return_list = config.get("return_list", False)
         self.true_3d = self.patch_D.true_3d
 
-    def forward(self, inputs, input_type="SliceSampler", coords=None):
+    def forward(self, inputs, input_type="SliceSampler", coords=None, **kwargs):
         # inputs: (B, C, H, W, D) tensor or a list of 3 tensors, each with shape (B, C, H, W, D)
         # optional input_type: "SliceSampler" or "Patch3DSampler"
         # the input type indicates the data shape type, but no sampling process is contained in discriminator
@@ -114,6 +159,125 @@ class CombinedDiscriminator(nn.Module):
             raise NotImplementedError("the input type is not supported")
 
 
+class CombinedGLDiscriminator(CombinedDiscriminator):
+    def __init__(self, config):
+        super().__init__(config)
+        self.global_rep_extractor = create_global_rep_extractor(config["global_rep_extractor"])
+        self.interpolation_type = config.get("interpolation_type", "trilinear")
+
+    def forward(self, inputs, input_type="SliceSampler", coords=None, **kwargs):
+        masked_img = kwargs.get("masked_img", None)
+        global_reps = self.global_rep_extractor(masked_img)
+        sampler_dict = kwargs.get("sampler_dict", None)
+        if sampler_dict is not None and masked_img is not None:
+            sampler = sampler_dict["sampler_obj"]
+            sampled_reps = sampler.interpolate_sampled_feats(global_reps, size=sampler_dict["image_shape"],
+                                                             sampler_dict=sampler_dict, nearest=not (self.interpolation_type == "trilinear"))
+            # concat the inputs with the sampled_reps
+            if isinstance(inputs, list):
+                assert len(inputs) == 3, "the input should be a list of 3 tensors"
+                assert len(sampled_reps) == 3, "the sampled reps should be a list of 3 tensors"
+                inputs = [torch.cat([inputs[i], sampled_reps[i]], dim=1) for i in range(3)] # todo: check if the dim is correct
+        else:
+            raise NotImplementedError("the sampler and masked image should be offer when using the combined GL discriminator")
+        if input_type == "SliceSampler" or input_type == "Patch3DSampler" or input_type == "LowRes3DSampler":
+            assert isinstance(inputs, list) and len(inputs) == 3, "the input type should be a list of 3 tensors"
+            if input_type == "SliceSampler":
+                return self.slice_D(inputs, input_type, coords)
+            elif input_type == "Patch3DSampler":
+                return self.patch_D(inputs, input_type, coords)
+            elif input_type == "LowRes3DSampler":
+                return self.low_res_D(inputs, input_type, coords)
+            else:
+                raise NotImplementedError("the input type is not supported")
+        else:
+            raise NotImplementedError("the input type is not supported")
+
+
+class Conv3DExtractor(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        if config["conv_type"] == "Conv3D":
+            self.extractor = self.create_conv_extractor(config)
+        elif config["conv_type"] == "GatedConv3D":
+            self.extractor = self.create_gated_conv_extractor(config)
+        else:
+            raise NotImplementedError(f"the conv type {config['conv_type']} is not supported")
+
+    @staticmethod
+    def create_conv_extractor(config):
+        kernel_size = config["kernel_size"]
+        init_kernel_size = config.get("init_kernel_size", None)
+        if init_kernel_size is None:
+            init_kernel_size = kernel_size
+        pad_size = int(np.ceil((kernel_size - 1.0) / 2))
+        init_pad_size = int(np.ceil((init_kernel_size - 1.0) / 2))
+        in_channels = config["in_channels"]
+        n_layers = config["num_layers"]
+        layers = []
+        # first layer
+        layer = nn.Sequential(
+            Conv3d(in_channels=in_channels, out_channels=in_channels * 2, kernel_size=init_kernel_size, stride=2, padding=init_pad_size),
+            nn.BatchNorm3d(in_channels * 2),
+            nn.LeakyReLU(0.2, inplace=True),
+        )
+        layers.append(layer)
+        # middle layer
+        for i in range(1, n_layers - 1):
+            layer = nn.Sequential(
+                Conv3d(in_channels=in_channels * 2**i, out_channels=in_channels * 2**(i+1), kernel_size=kernel_size, stride=2, padding=pad_size),
+                nn.BatchNorm3d(in_channels * 2**(i+1)),
+                nn.LeakyReLU(0.2, inplace=True),
+            )
+            layers.append(layer)
+        # last layer
+        layer = nn.Sequential(
+            Conv3d(in_channels=in_channels * 2**(n_layers - 1), out_channels=in_channels * 2**n_layers, kernel_size=kernel_size, stride=1, padding=pad_size),
+        )
+        layers.append(layer)
+        return nn.Sequential(*layers)
+
+    @staticmethod
+    def create_gated_conv_extractor(config):
+        kernel_size = config["kernel_size"]
+        init_kernel_size = config.get("init_kernel_size", None)
+        if init_kernel_size is None:
+            init_kernel_size = kernel_size
+        pad_size = int(np.ceil((kernel_size - 1.0) / 2))
+        init_pad_size = int(np.ceil((init_kernel_size - 1.0) / 2))
+        in_channels = config["in_channels"]
+        n_layers = config["num_layers"]
+        layers = []
+        # first layer
+        layer = nn.Sequential(
+            GatedConv3d(in_channels=in_channels, out_channels=in_channels * 2, kernel_size=init_kernel_size, stride=2,
+                   padding=init_pad_size),
+            nn.BatchNorm3d(in_channels * 2),
+            nn.LeakyReLU(0.2, inplace=True),
+        )
+        layers.append(layer)
+        # middle layer
+        for i in range(1, n_layers - 1):
+            layer = nn.Sequential(
+                GatedConv3d(in_channels=in_channels * 2 ** i, out_channels=in_channels * 2 ** (i + 1),
+                       kernel_size=kernel_size, stride=2, padding=pad_size),
+                nn.BatchNorm3d(in_channels * 2 ** (i + 1)),
+                nn.LeakyReLU(0.2, inplace=True),
+            )
+            layers.append(layer)
+        # last layer
+        layer = nn.Sequential(
+            GatedConv3d(in_channels=in_channels * 2 ** (n_layers - 1), out_channels=in_channels * 2 ** n_layers,
+                   kernel_size=kernel_size, stride=1, padding=pad_size),
+        )
+        layers.append(layer)
+        return nn.Sequential(*layers)
+
+    def forward(self, x):
+        return self.extractor(x)
+
+
+
 class NLayer3DDiscriminator(nn.Module):
     """
     Discriminator with 2D and 3D support
@@ -129,20 +293,8 @@ class NLayer3DDiscriminator(nn.Module):
         self.use_coord_embeddings = config.get("use_coord_embeddings", True)
         self.norm_type = config.get("norm_type", "BatchNorm2D")
         self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm2D", "BN+SN"])
-        self.last_act = self.create_act_layer(config.get("last_act", "None"))
         self.D = self.create_discriminator()
         self.true_3d = False
-
-    @staticmethod
-    def create_act_layer(act_type):
-        if act_type == "None":
-            return nn.Identity()
-        elif act_type == "Sigmoid":
-            return nn.Sigmoid()
-        elif act_type == "Tanh":
-            return nn.Tanh()
-        else:
-            raise NotImplementedError
 
 
     def create_discriminator(self):
@@ -179,8 +331,6 @@ class NLayer3DDiscriminator(nn.Module):
             Conv2d(in_channels=middle_start_channels * 2**n_layers, out_channels=out_channels, kernel_size=kernel_size, stride=1, padding=pad_size, use_spectral_norm=self.use_spectral_norm),
         )
         layers.append(layer)
-        # last activation layer
-        layers.append(self.last_act)
         return nn.Sequential(*layers)
 
     @staticmethod
@@ -251,6 +401,7 @@ class NLayer3DDiscriminator(nn.Module):
             raise NotImplementedError("the input type is not supported")
 
 
+
 # todo: try more discriminators like the ffc n layer discriminator, adapt them to 3D
 # https://github.com/NiFangBaAGe/CoordFill/blob/5cbc8221a94416de35eba2baeb45b3cb77bc08fb/models/ffc.py
 
@@ -266,21 +417,8 @@ class FFCNLayer3DDiscriminator(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
-        self.last_act = self.create_act_layer(config.get("last_act", "None"))
         self.D = self.create_discriminator()
         self.true_3d = False
-
-
-    @staticmethod
-    def create_act_layer(act_type):
-        if act_type == "None":
-            return nn.Identity()
-        elif act_type == "Sigmoid":
-            return nn.Sigmoid()
-        elif act_type == "Tanh":
-            return nn.Tanh()
-        else:
-            raise NotImplementedError
 
     def create_discriminator(self):
         return FFCNLayerDiscriminator(self.config)
@@ -355,21 +493,8 @@ class NLayerTrue3DDiscriminator(nn.Module):
         self.use_coord_embeddings = config.get("use_coord_embeddings", True)
         self.norm_type = config.get("norm_type", "BatchNorm3D")
         self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm3D", "BN+SN"])
-        self.last_act = self.create_act_layer(config.get("last_act", "None"))
         self.D = self.create_discriminator()
         self.true_3d = True
-
-
-    @staticmethod
-    def create_act_layer(act_type):
-        if act_type == "None":
-            return nn.Identity()
-        elif act_type == "Sigmoid":
-            return nn.Sigmoid()
-        elif act_type == "Tanh":
-            return nn.Tanh()
-        else:
-            raise NotImplementedError
 
 
     def create_discriminator(self):
@@ -406,8 +531,6 @@ class NLayerTrue3DDiscriminator(nn.Module):
             Conv3d(in_channels=middle_start_channels * 2**n_layers, out_channels=out_channels, kernel_size=kernel_size, stride=1, padding=pad_size, use_spectral_norm=self.use_spectral_norm),
         )
         layers.append(layer)
-        # last activation layer
-        layers.append(self.last_act)
         return nn.Sequential(*layers)
 
     def forward_simple(self, std_slices):
