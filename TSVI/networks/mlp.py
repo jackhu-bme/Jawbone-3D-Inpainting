@@ -209,6 +209,7 @@ class LteMLP(SimpleMLP):
         phase_config = config.get("phase", None)
         self.phase = self.create_phase(phase_config)
         self.clip_phase = phase_config.get("clip_phase", False) if phase_config is not None else False
+        self.batch_point_num = config.get("batch_point_num", 100000)
 
 
     @staticmethod
@@ -316,6 +317,35 @@ class LteMLP(SimpleMLP):
         low_freq_out = self.forward_single_tensor(low_freq)
         return low_freq_out
 
+    def forward_single_iter(self, point_feats):
+        out = self.mlp(point_feats)
+        return out
+
+    def forward_iter(self, point_feats):
+        n_iters = int(np.ceil(point_feats.shape[0] / self.batch_point_num))
+        result_list = []
+        for i in range(n_iters):
+            start_idx = i * self.batch_point_num
+            end_idx = min((i + 1) * self.batch_point_num, point_feats.shape[0])
+            result_list.append(self.forward_single_iter(point_feats[start_idx:end_idx]))
+        return torch.cat(result_list, dim=0)
+
+    def forward_single_tensor(self, sampled_feats):
+        B, C, H, W, D = sampled_feats.shape
+        # transfer H, W, D to B dimension
+        sampled_feats = sampled_feats.view(B, C, -1).permute((0, 2, 1))  # [B, N, C]
+        point_feats = sampled_feats.reshape(-1, C)  # [B * N, C]
+        out = self.forward_iter(point_feats)  # [B * N, C_out]
+        out = out.view(B, -1, self.config["num_outs"]).permute((0, 2, 1))  # [B, C_out, N]
+        if self.config["num_outs"] >= 2:
+            pred, unc = out.split([self.config["num_outs"] - 1, 1], dim=1)
+            unc = self.unc_layer(unc)
+            # concat back to get the final output
+            out = torch.cat([pred, unc], dim=1)
+        # transfer N to H, W, D dimension
+        out = out.view(B, self.config["num_outs"], H, W, D)
+        return out
+
 
 class FourierEmbedder:
     def __init__(self, config):
@@ -352,12 +382,41 @@ class LiifMLP(SimpleMLP):
         self.config = config
         self.mlp = self.create_mlp(config["mlp"])
         self.embedder = FourierEmbedder(config["mlp"]["embedder"])
+        self.batch_point_num = config.get("batch_point_num", 100000)
 
 
     @staticmethod
     def create_linear(config):
         return nn.Linear(config["in_channels"], config["out_channels"], bias=config["bias"])
 
+    def forward_single_iter(self, point_feats):
+        out = self.mlp(point_feats)
+        return out
+
+    def forward_iter(self, point_feats):
+        n_iters = int(np.ceil(point_feats.shape[0] / self.batch_point_num))
+        result_list = []
+        for i in range(n_iters):
+            start_idx = i * self.batch_point_num
+            end_idx = min((i + 1) * self.batch_point_num, point_feats.shape[0])
+            result_list.append(self.forward_single_iter(point_feats[start_idx:end_idx]))
+        return torch.cat(result_list, dim=0)
+
+    def forward_single_tensor(self, sampled_feats):
+        B, C, H, W, D = sampled_feats.shape
+        # transfer H, W, D to B dimension
+        sampled_feats = sampled_feats.view(B, C, -1).permute((0, 2, 1))  # [B, N, C]
+        point_feats = sampled_feats.reshape(-1, C)  # [B * N, C]
+        out = self.forward_iter(point_feats)  # [B * N, C_out]
+        out = out.view(B, -1, self.config["num_outs"]).permute((0, 2, 1))  # [B, C_out, N]
+        if self.config["num_outs"] >= 2:
+            pred, unc = out.split([self.config["num_outs"] - 1, 1], dim=1)
+            unc = self.unc_layer(unc)
+            # concat back to get the final output
+            out = torch.cat([pred, unc], dim=1)
+        # transfer N to H, W, D dimension
+        out = out.view(B, self.config["num_outs"], H, W, D)
+        return out
 
     def forward_high_freq_simple(self, sampled_feats, sampled_deltas, areas, area_sum_list):
         # input a list of 3 ( one element set within a list of 8), represent one bias (nearest point) result
