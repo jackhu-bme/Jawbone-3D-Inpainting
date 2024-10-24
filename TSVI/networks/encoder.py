@@ -232,6 +232,7 @@ class FeatureProcessor(nn.Module):
         self.config = config
         self.feature_aggregation_type = config["FeatureAggregation"]
         self.point_aggregation_type = config["PointAggregation"]
+        self.concat_coord_embedding = config.get("concat_coord_embedding", True)
         if self.point_aggregation_type == "lte":
             lte_bias_list = [[-1, -1, -1], [-1, -1, 1], [-1, 1, -1], [-1, 1, 1], [1, -1, -1], [1, -1, 1], [1, 1, -1], [1, 1, 1]]
             self.lte_bias_list = [torch.tensor(bias, dtype=torch.float32) for bias in lte_bias_list]
@@ -471,7 +472,8 @@ class FeatureProcessor(nn.Module):
         else:
             raise NotImplementedError
         # concat the aggregated_feats_multi_view with the sampled_coord_embedding
-        aggregated_feats_multi_views = [torch.cat([aggregated_feats_multi_views[i], sampled_coord_embedding[i]], dim=1) for i in range(len(aggregated_feats_multi_views))]
+        if self.concat_coord_embedding:
+            aggregated_feats_multi_views = [torch.cat([aggregated_feats_multi_views[i], sampled_coord_embedding[i]], dim=1) for i in range(len(aggregated_feats_multi_views))]
         return aggregated_feats_multi_views
 
     def __call__(self, *args, **kwargs):
@@ -646,9 +648,12 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
         # up-sample blocks using deconvolution
         n_blocks = config["num_blocks"]
         in_channels = config["in_channels"]
+        num_outs = config.get("num_outs", None)
         blocks = []
         for i in range(n_blocks):
             out_channels = in_channels // 2
+            if num_outs is not None and i == n_blocks - 1:    # forced num_outs
+                out_channels = num_outs
             blocks.append(nn.Sequential(
                 nn.ConvTranspose3d(in_channels=in_channels, out_channels=out_channels, kernel_size=4, stride=2, padding=1),
                 nn.BatchNorm3d(out_channels),

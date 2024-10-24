@@ -113,6 +113,15 @@ class SimpleMLP(nn.Module):
         else:
             raise NotImplementedError
 
+class IdentityMLP(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.num_outs = 1
+
+    @staticmethod
+    def forward(sampled_feats):
+        return sampled_feats
+
 
 class IterMLP(SimpleMLP):
     def __init__(self, config):
