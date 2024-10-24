@@ -277,8 +277,13 @@ model:
   Loss:
     l1:
       use_l1: True
+<<<<<<< HEAD
       weight_missing: 0.0
       weight_known: 0.0
+=======
+      weight_missing: 2.0
+      weight_known: 10.0
+>>>>>>> c822005304178fef2dc4a92bf0be046ef7e4446e
     pcp:
       test_batch_size: 8
       combine: False
@@ -350,7 +355,11 @@ trainer:
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
+<<<<<<< HEAD
   gpus: [0, 1]
+=======
+  gpus: [0, 1, 2, 3]
+>>>>>>> c822005304178fef2dc4a92bf0be046ef7e4446e
   torch_float32_mul_precision: medium
 
 
