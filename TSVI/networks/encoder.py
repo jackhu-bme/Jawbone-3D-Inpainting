@@ -644,7 +644,17 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
         self.deconv = self.create_deconv(config["DBADeconv"])
 
     @staticmethod
-    def create_deconv(config):
+    def create_upsample_block(in_channels, out_channels, scale_factor=2.0):
+        # do not use deconvolution, use the upsample block, then conv
+        return nn.Sequential(
+                # nn.LeakyReLU(0.2),
+                nn.Upsample(scale_factor=scale_factor, mode='trilinear'),
+                nn.Conv3d(in_channels, out_channels, 3, 1, 1, bias=False),
+        )
+
+
+
+    def create_deconv(self, config):
         # up-sample blocks using deconvolution
         n_blocks = config["num_blocks"]
         in_channels = config["in_channels"]
@@ -655,9 +665,9 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
             if num_outs is not None and i == n_blocks - 1:    # forced num_outs
                 out_channels = num_outs
             blocks.append(nn.Sequential(
-                nn.ConvTranspose3d(in_channels=in_channels, out_channels=out_channels, kernel_size=4, stride=2, padding=1),
+                self.create_upsample_block(in_channels, out_channels),
                 nn.BatchNorm3d(out_channels),
-                nn.ReLU(True)
+                nn.LeakyReLU(0.2)
             ))
             in_channels = out_channels
         return nn.Sequential(*blocks)
