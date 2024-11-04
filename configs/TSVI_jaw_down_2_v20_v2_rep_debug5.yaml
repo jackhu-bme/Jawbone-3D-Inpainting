@@ -281,9 +281,14 @@ model:
       weight_missing: 0.0
       weight_known: 0.0
 =======
+<<<<<<< HEAD
+      weight_missing: 0.0
+      weight_known: 0.0
+=======
       weight_missing: 2.0
       weight_known: 10.0
 >>>>>>> c822005304178fef2dc4a92bf0be046ef7e4446e
+>>>>>>> 33fb89f9da392787f1624d7f6616ec4fb4c85408
     pcp:
       test_batch_size: 8
       combine: False
@@ -358,8 +363,12 @@ env:
 <<<<<<< HEAD
   gpus: [0, 1]
 =======
+<<<<<<< HEAD
+  gpus: [0, 1]
+=======
   gpus: [0, 1, 2, 3]
 >>>>>>> c822005304178fef2dc4a92bf0be046ef7e4446e
+>>>>>>> 33fb89f9da392787f1624d7f6616ec4fb4c85408
   torch_float32_mul_precision: medium
 
 
