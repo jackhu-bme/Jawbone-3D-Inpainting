@@ -60,7 +60,7 @@ class ConvDownSample(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
-        self.use_spectral_norm = (config["norm_type"] == "SpectralNorm3D")
+        self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm3D", "BN+SN", "IN+SN"])
         self.blocks = self.create_blocks(config)
 
 
@@ -77,7 +77,8 @@ class ConvDownSample(nn.Module):
             # only this layer cost
             # test scale: teeth data, (480, 320, 320)
             self.create_norm_layer(config["norm_type"], out_channels),
-            nn.ReLU(True)
+            # nn.ReLU(True)
+            nn.LeakyReLU(0.2, True)
         )
         blocks.append(block)
         # other layers
@@ -87,7 +88,8 @@ class ConvDownSample(nn.Module):
             block = nn.Sequential(
                 Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=2, padding=1, use_spectral_norm=self.use_spectral_norm),
                 self.create_norm_layer(config["norm_type"], out_channels),
-                nn.ReLU(True)
+                # nn.ReLU(True)
+                nn.LeakyReLU(0.2, True)
             )
             blocks.append(block)
         return nn.Sequential(*blocks)
@@ -98,6 +100,12 @@ class ConvDownSample(nn.Module):
             return nn.BatchNorm3d(out_channels)
         elif norm_type == "SpectralNorm3D":
             return nn.Identity() # this will enable the spectral norm in the Conv class, here just need to add Identity
+        elif norm_type == "InstanceNorm3D":
+            return nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False)
+        elif norm_type == "BN+SN":
+            return nn.BatchNorm3d(out_channels)
+        elif norm_type == "IN+SN":
+            return nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False)
         else:
             raise NotImplementedError
 
@@ -186,10 +194,12 @@ class ConvDownSampleWithMAE(nn.Module):
 
     @staticmethod
     def create_norm_layer(norm_type, out_channels):
-        if norm_type == "BatchNorm3D":
+        if norm_type in ["BatchNorm3D", "BN+SN"]:
             return nn.BatchNorm3d(out_channels)
         elif norm_type == "SpectralNorm3D":
             return nn.Identity() # this will enable the spectral norm in the Conv class, here just need to add Identity
+        elif norm_type in ["InstanceNorm3D", "IN+SN"]:
+            return nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False)
         else:
             raise NotImplementedError
 
@@ -638,10 +648,127 @@ class DoubleFFCDoubleAggregateBottleNeck(nn.Module):
             raise NotImplementedError
 
 
+
+def SN_Conv3d(*args, **kwargs):
+    return spectral_norm(nn.Conv3d(*args, **kwargs))
+
+def SN_Linear(*args, **kwargs):
+    return spectral_norm(nn.Linear(*args, **kwargs))
+
+
+# -----------------------------------------------
+#                 Basic Modules
+# -----------------------------------------------
+
+# Vanilla ResNet block
+class ResBlock(nn.Module):
+    def __init__(self, in_channels: int, out_channels: int = None, use_spectral_norm: bool = True):
+        """
+        :param in_channels: is the number of channels in the input
+        :param out_channels: is the number of channels in the output
+        """
+        super().__init__()
+        if out_channels is None:
+            out_channels = in_channels
+
+        # Two successive convolutional layers
+        if use_spectral_norm:
+            conv_layers = [
+                SN_Conv3d(in_channels, out_channels, 3, padding=1),
+                nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
+                nn.LeakyReLU(0.2),
+                SN_Conv3d(out_channels, out_channels, 3, padding=1),
+                nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
+                nn.LeakyReLU(0.2),
+            ]
+        else:
+            conv_layers = [
+                nn.Conv3d(in_channels, out_channels, 3, padding=1),
+                nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
+                nn.LeakyReLU(0.2),
+                nn.Conv3d(out_channels, out_channels, 3, padding=1),
+                nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
+                nn.LeakyReLU(0.2),
+            ]
+        self.conv_layers = nn.Sequential(*conv_layers)
+
+        # `in_channels` to `out_channels` mapping layer for residual connection
+        if in_channels != out_channels:
+            if use_spectral_norm:
+                self.shortcut = SN_Conv3d(in_channels, out_channels, 1, stride=1, padding=0)
+            else:
+                self.shortcut = nn.Conv3d(in_channels, out_channels, 1, stride=1, padding=0)
+        else:
+            self.shortcut = nn.Identity()
+
+    def forward(self, x: torch.Tensor):
+        """
+        :param x: is the input feature map with shape `[batch_size, in_channels, depth, height, width]`
+        """
+        return self.shortcut(x) + self.conv_layers(x)
+
+
+# Upsampling layer
+class UpBlock(nn.Module):
+    def __init__(self, in_channels, out_channels, use_spectral_norm=False):
+        super().__init__()
+
+        if use_spectral_norm:
+            self.main = nn.Sequential(
+                nn.LeakyReLU(0.2),
+                nn.Upsample(scale_factor=2, mode='trilinear'),
+                SN_Conv3d(in_channels, out_channels, 3, 1, 1, bias=False),
+            )
+        else:
+            self.main = nn.Sequential(
+                nn.LeakyReLU(0.2),
+                nn.Upsample(scale_factor=2, mode='trilinear'),
+                nn.Conv3d(in_channels, out_channels, 3, 1, 1, bias=False),
+            )
+
+    def forward(self, feat):
+        return self.main(feat)
+
+class SkipDecoder(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.decoder_blocks = nn.ModuleList()
+        self.skip_connection = True
+        levels = config["num_blocks"]
+        final_channels = config["num_outs"]
+        start_channels = config["in_channels"]
+        channels_list = []
+        use_spectral_norm = config.get("use_spectral_norm", False)
+        for i in range(levels):
+            channels_list.append(start_channels // (2 ** i))
+        for i in range(levels):  # levels in reverse order
+            # Add residual block: [previous channels + skip connections --> current channels]
+            dec_layers = [ResBlock(channels_list[i] * 2, channels_list[i],
+                                   use_spectral_norm=use_spectral_norm)]
+            channels = channels_list[i]
+            # After last residual block, up-sample at all levels except for the first one
+            out_channels = channels // 2 if i != levels - 1 else final_channels
+            dec_layers.append(UpBlock(channels, out_channels, use_spectral_norm=use_spectral_norm))
+            # Add them to the decoder of the U-Net
+            self.decoder_blocks.append(nn.Sequential(*dec_layers))
+
+
+    def forward(self, x, downsample_feats):
+        for module in self.decoder_blocks:
+            x = torch.cat([x, downsample_feats.pop()], dim=1)
+            x = module(x)
+        return x
+
 class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
     def __init__(self, config):
         super().__init__(config)
-        self.deconv = self.create_deconv(config["DBADeconv"])
+        # self.deconv = self.create_deconv(config["DBADeconv"])
+        self.decoder = self.create_decoder(config["DBADeconv"])
+        try:
+            self.decoder_is_skip = self.decoder.skip_connection
+        except Exception:
+            self.decoder_is_skip = False
 
     @staticmethod
     def create_upsample_block(in_channels, out_channels, scale_factor=2.0):
@@ -651,6 +778,22 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
                 nn.Upsample(scale_factor=scale_factor, mode='trilinear'),
                 nn.Conv3d(in_channels, out_channels, 3, 1, 1, bias=False),
         )
+
+    def create_skip_decoder(self, config):
+        return SkipDecoder(config)
+
+
+
+
+    def create_decoder(self, config):
+        use_skip = config.get("skip_connection", False)
+        if use_skip:
+            use_skip = config["skip_connection"]["use"]
+        if not use_skip:
+            return self.create_deconv(config)
+        else:
+            return self.create_skip_decoder(config)
+
 
 
 
@@ -687,7 +830,10 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
         # # stage 2 is implemented in a residual way
         # ffc_feats_2 = self.ffc2(stage_1_feats)
         # stage_2_feats = ffc_feats_2 + stage_1_feats
-        up_sampled_feats = self.deconv(stage_2_feats)
+        if self.decoder_is_skip:
+            up_sampled_feats = self.decoder(stage_2_feats, down_sample_feats)
+        else:
+            up_sampled_feats = self.decoder(stage_2_feats)
         if self.use_mae_intensities:
             mae_intensities = kwargs["mae_intensities"]
         else:

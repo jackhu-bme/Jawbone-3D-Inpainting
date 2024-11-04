@@ -1,0 +1,312 @@
+datamodule:
+    train:
+        batch_size: 1
+        num_workers: 4
+    val:
+        batch_size: 1
+        num_workers: 4
+    test:
+        batch_size: 1
+        num_workers: 4
+    predict:
+        batch_size: 4
+        num_workers: 4
+    dataset:
+        data_path: ./data_repo/spine_down_4
+        paired_json_list: name_list.json
+        mode_name:
+            train: training
+            val: validation
+            test: testing
+            predict: prediction
+        mask:
+            type: mixed
+            paired_ratio: 0.1
+            segmentation_mask_json: segmentation_mask_list_tmp_raw.json
+        transforms:
+            train:
+                name: strong # strong, weak, none
+                args:
+                    ScaleIntensityRanged:
+                        a_min: -200.0
+                        a_max: 1847.0
+                        b_min: 0.0
+                        b_max: 1.0
+                    DivisiblePadd:
+                        k: 32  # same as the patch size
+                    RandFlipd:
+                        prob: 0.0
+                        spatial_axis: 2  #todo: check the flip axis, whether is left-right flip
+                    RandRotated:
+                        range_x: 0.1 # after checking: this is the radiance number, so 0.1 is 0.1 * 180 = 18 degree
+                        range_y: 0.1
+                        range_z: 0.1
+                        prob: 0.2
+                    RandZoomd:
+                        prob: 0.2
+                        min_zoom: 0.95
+                        max_zoom: 1.05
+                    RandScaleIntensityd:
+                        prob: 0.1
+                        factors: 0.05
+                    RandShiftIntensityd:
+                        prob: 0.1
+                        offsets: 0.05
+            val:
+                name: none
+                args:
+                  ScaleIntensityRanged:
+                      a_min: -200.0
+                      a_max: 1847.0
+                      b_min: 0.0
+                      b_max: 1.0
+                  DivisiblePadd:
+                      k: 32  # same as the patch size
+            test:
+                name: none
+                args:
+                  ScaleIntensityRanged:
+                      a_min: -200.0
+                      a_max: 1847.0
+                      b_min: 0.0
+                      b_max: 1.0
+                  DivisiblePadd:
+                      k: 32  # same as the patch size
+            predict:
+                name: none
+                args:
+                  ScaleIntensityRanged:
+                      a_min: -200.0
+                      a_max: 1847.0
+                      b_min: 0.0
+                      b_max: 1.0
+                  DivisiblePadd:
+                      k: 32  # same as the patch size
+
+model:
+  PretrainedMAE3D:
+    pretrained_path: ./MAE3d/pretrained_weights/strong_aug_spine_down_4_ps32/checkpoint_0029.pth.tar
+    debug_without_mae: false
+    mae_feature_type: single_with_intensity # single, multi, none, single_with_intensity
+    roi_x: 160
+    roi_y: 96
+    roi_z: 96
+    arch: vit_base
+    enc_arch: MAEViTEncoder
+    dec_arch: MAEViTDecoder
+    patchembed: 'PatchEmbed3D'
+    pos_embed_type: 'sincos'
+    mask_ratio: 0.75
+    patch_size: 32
+    in_chans: 1
+    encoder_embed_dim: 768
+    encoder_depth: 12
+    encoder_num_heads: 12
+    decoder_embed_dim: 384
+    decoder_depth: 8
+    decoder_num_heads: 12
+    mask_decoder: true
+  Generator:
+    type: TSVIGenerator
+    Sampler:
+      training:
+        type: CombinedRandomSampler
+        Sampler_list:
+          - type: SliceSampler
+            n_layers_each_view: [ 160, 96, 96 ]
+            align_corners: false
+          - type: Patch3DSampler
+            tag: patch
+            patch_size: [ 96, 96, 160 ]
+            align_corners: false
+          - type: LowRes3DSampler
+            tag: low_res
+            down_scale_factor: 4
+            align_corners: false
+        Prob_list: [ 0.00, 1.00, 0.00 ]
+      testing:
+        type: SliceSampler
+        test_batch_size: 4 # tune according to the gpu memory
+        align_corners: false
+    CoordEmbedder:
+      type: FourierEmbedder
+      max_freq_log2: 11
+      num_freqs: 12 # actually when no mlp is used, the coord embedding is not used
+    Encoder:
+      DownSampling:
+        type: Conv3DWithMAE
+        downsample:
+          # the default kernel size of the first layer is 7(others 3), and the default stride is 2
+          norm_type: IN+SN
+          in_channels: 1
+          out_channels_final: 256
+          num_blocks: 4
+        mae_upsample:
+          # the default kernel size of all the layers are 3, and the default stride is 2
+          conv_type: GateConv3D # todo: compare with Conv3D
+          norm_type: IN+SN
+          in_channels: 384
+          middle_channels: 256
+          num_blocks: 3
+          mae_init_scale_factor: 2.0 # first upsample the h * w * d to 2h * 2w * 2d as the "original input", then start the aggregation
+          # type: Identity
+      BottleNeck:
+#        type: SimpleConcat # add the pretrained mae feature with learnable weight
+        type: DBADeconv # add the pretrained mae feature with learnable weight
+        mae_feat_conv:
+          type: TransposeConv3D
+          in_channels: 384
+          out_channels: 256
+          use_spectral_norm: true  # default use BatchNorm3d
+          scale_factor: 2.0
+#           type: Identity
+        FFCResnetBlock_1:
+          dim: 256
+          n_layers: 6
+        FFCResnetBlock_2:
+          dim: 256
+          n_layers: 3
+        # num_layers: 3
+        # layer_type: ffc_attn_layers  # 0 for the first version, next version will add support for ffc attn layers
+        DBADeconv:
+          type: DBADeconv
+          in_channels: 256
+          # default is to up-sample by factor 2.0 per layer
+          num_blocks: 4
+          num_outs: 1
+          use_spectral_norm: True
+          norm_type: IN+SN
+          activation_type: LeakyReLU
+          skip_connection:
+            use: True
+            type: ResnetBlock
+        FeatureProcessor:
+          use_mae_intensities: false
+          FeatureAggregation: EndOnly # also support LastOnly, todo: support all concat with level embedding/ with level start/end token
+          PointAggregation: Interpolation # todo: support other aggregation methods, like concat the feature and distance
+          concat_coord_embedding: false
+    MLPDecoder:
+      type: IdentityMLP
+      num_outs: 1
+    Ema_update:
+      use_ema: false
+      ema_decay: 0.95
+  Discriminator:
+    type: CombinedDiscriminator
+    return_list: false
+    slice_dis:
+      type: NLayerDisWith3DSupport  # support both 2d image slice and 3d image patch
+      in_channels: 76 # intensity(1) + coord embedding(3 * 12* 2 + 3) todo: check if the coord embedding will be needed in the future
+      middle_start_channels: 64
+      out_channels: 1
+      num_middle_layers: 4  # all layers: first layer(1) + middle_layers(n) + last layer(1), all (n+2) layers
+      kernel_size: 3
+      init_kernel_size: 7
+      norm_type: IN+SN  # batch norm + spectral norm
+      use_coords: true
+      use_coord_embeddings: true
+      last_act: Sigmoid
+    patch_dis:
+      type: NLayerTrue3DDiscriminator # support 3d image patch only
+      in_channels: 76 # intensity(1) + coord embedding(3 * 12* 2 + 3) todo: check if the coord embedding will be needed in the future
+      middle_start_channels: 64
+      out_channels: 1
+      num_middle_layers: 3  # all layers: first layer(1) + middle_layers(n) + last layer(1), all (n+2) layers
+      kernel_size: 3
+      init_kernel_size: 7
+      norm_type: IN+SN  # batch norm + spectral norm
+      use_coords: true
+      use_coord_embeddings: true
+      last_act: Sigmoid
+    low_res_dis:
+      type: NLayerTrue3DDiscriminator # support 3d image patch only
+      in_channels: 76 # intensity(1) + coord embedding(3 * 12* 2 + 3) todo: check if the coord embedding will be needed in the future
+      middle_start_channels: 64
+      out_channels: 1
+      num_middle_layers: 1  # all layers: first layer(1) + middle_layers(n) + last layer(1), all (n+2) layers
+      kernel_size: 3
+      init_kernel_size: 7
+      norm_type: IN+SN  # batch norm + spectral norm
+      use_coords: true
+      use_coord_embeddings: true
+      last_act: Sigmoid
+  Loss:
+    l1:
+      use_l1: True
+      weight_missing: 0.0
+      weight_known: 0.0
+    pcp:
+      test_batch_size: 8
+      combine: False
+      combine_infer_shape: [256, 256]
+      choose_slice_ratio: 0.2
+      choose_slice_low_limit: 2
+      # for 3d patch, we have 64 slices , with a low choosing ratio, still have enough slices to choose; but for 2d slice, we only have 2 slice, so we need a lower limit bound
+      weights_path: './'
+      weight: 0.0
+    fm:
+      use_fm: false
+      weight: 0.00
+    adv:
+      use_adv: true
+      type: lsgan # todo: support more type, like lsgan
+      weight: 1.0  # 1/3 as this is for three views total sum
+      gp_coef: 0.1
+      mask_as_fake_target: false # false for single D logits
+      allow_scale_mask: true
+      extra_mask_weight_for_gen: 0.0
+      use_unmasked_for_gen: true
+      use_unmasked_for_discr: true
+      mask_scale_mode: 'nearest'
+    Options:
+      D_reg_interval: 1
+  Optimizer:
+    warmup_steps: 0
+    decay_steps: [ 600000, 700000, 800000 ]
+    decay_rate: 0.5
+    g_opt:
+      type: Adam
+      lr: 1.0e-3
+      beta1: 0.0
+      beta2: 0.999
+    d_opt:
+      type: RMSprop
+      lr: 1.0e-4
+      alpha: 0.99
+  Options:
+    ema:
+      use_ema: false # store the ema parameters
+      ema_update: true  # update back the G using ema
+      ema_beta: 0.999
+      ema_range: ['encoder']  # update encoder only
+    # default use the slice sampler, sample slices from each view to show the inpainting results
+    sample_period: 200
+    N_accumulate: 1
+  ValOptions:
+    validation_save_img_freq: 10
+    post_process:
+      a_min: -200.0
+      a_max: 1847.0
+      b_min: 0.0
+      b_max: 1.0
+
+
+
+trainer:
+  fast_dev_run: true
+  eval_epoch: 50  # sample more frequently but total validation is done less frequently
+  ckpt_epoch: 50
+  logging_every: 10
+  total_step: 100000
+  train_precision: 32 # todo: 16-fixed in the future
+  watch_model_freq: 10000 # use wandb to watch the model every 10000 steps, 0 to disable
+
+
+
+env:
+  save_log_dir: ./logs
+  save_outs_dir: ./ckpts
+  gpus: [0, ]
+  torch_float32_mul_precision: medium
+
+

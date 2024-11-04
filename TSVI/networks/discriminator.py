@@ -40,6 +40,10 @@ def create_norm_layer_2d(norm_type, out_channels):
         return nn.Identity() # this will enable the spectral norm in the Conv class, here just need to add Identity
     elif norm_type == "BN+SN":
         return nn.BatchNorm2d(out_channels)
+    elif norm_type == "InstanceNorm2D":
+        return nn.InstanceNorm2d(out_channels, eps=1e-05, affine=False)
+    elif norm_type == "IN+SN":
+        return nn.InstanceNorm2d(out_channels, eps=1e-05, affine=False)
     else:
         raise NotImplementedError
 
@@ -50,6 +54,10 @@ def create_norm_layer_3d(norm_type, out_channels):
         return nn.Identity() # this will enable the spectral norm in the Conv class, here just need to add Identity
     elif norm_type == "BN+SN":
         return nn.BatchNorm3d(out_channels)
+    elif norm_type == "InstanceNorm3D":
+        return nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False)
+    elif norm_type == "IN+SN":
+        return nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False)
     else:
         raise NotImplementedError
 
@@ -292,7 +300,7 @@ class NLayer3DDiscriminator(nn.Module):
         self.use_coords = config.get("use_coords", True)
         self.use_coord_embeddings = config.get("use_coord_embeddings", True)
         self.norm_type = config.get("norm_type", "BatchNorm2D")
-        self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm2D", "BN+SN"])
+        self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm2D", "BN+SN", "IN+SN"])
         self.D = self.create_discriminator()
         self.true_3d = False
 
@@ -492,7 +500,7 @@ class NLayerTrue3DDiscriminator(nn.Module):
         self.use_coords = config.get("use_coords", True)
         self.use_coord_embeddings = config.get("use_coord_embeddings", True)
         self.norm_type = config.get("norm_type", "BatchNorm3D")
-        self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm3D", "BN+SN"])
+        self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm3D", "BN+SN", "IN+SN"])
         self.D = self.create_discriminator()
         self.true_3d = True
 

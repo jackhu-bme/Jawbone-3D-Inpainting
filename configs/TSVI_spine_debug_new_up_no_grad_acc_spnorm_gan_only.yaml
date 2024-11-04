@@ -293,7 +293,7 @@ trainer:
   eval_epoch: 50  # sample more frequently but total validation is done less frequently
   ckpt_epoch: 50
   logging_every: 10
-  total_step: 1000000
+  total_step: 100000
   train_precision: 32 # todo: 16-fixed in the future
   watch_model_freq: 10000 # use wandb to watch the model every 10000 steps, 0 to disable
 
@@ -302,7 +302,7 @@ trainer:
 env:
   save_log_dir: ./logs
   save_outs_dir: ./ckpts
-  gpus: [0, 1, 2, 3]
+  gpus: [0, 1]
   torch_float32_mul_precision: medium
 
 
