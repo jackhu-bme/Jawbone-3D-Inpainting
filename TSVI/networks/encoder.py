@@ -177,7 +177,7 @@ class ConvDownSampleWithMAE(nn.Module):
             # only this layer cost
             # test scale: teeth data, (480, 320, 320)
             self.create_norm_layer(config["norm_type"], out_channels),
-            nn.ReLU(True)
+            nn.LeakyReLU(0.2, True)
         )
         blocks.append(block)
         # other layers
@@ -187,7 +187,7 @@ class ConvDownSampleWithMAE(nn.Module):
             block = nn.Sequential(
                 Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=2, padding=1, use_spectral_norm=(config["norm_type"] == "SpectralNorm3D")),
                 self.create_norm_layer(config["norm_type"], out_channels),
-                nn.ReLU(True)
+                nn.LeakyReLU(0.2, True)
             )
             blocks.append(block)
         return nn.Sequential(*blocks)
