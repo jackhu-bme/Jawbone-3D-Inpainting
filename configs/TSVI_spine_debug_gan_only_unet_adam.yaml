@@ -273,7 +273,7 @@ model:
       type: Adam
       lr: 2.0e-3
       beta1: 0.0
-      alpha: 0.999
+      beta2: 0.999
   Options:
     ema:
       use_ema: false # store the ema parameters
