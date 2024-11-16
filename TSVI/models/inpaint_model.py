@@ -168,12 +168,9 @@ class Inpaint3DModel(pl.LightningModule):
         else:
             raise NotImplementedError
 
-    def train_G(self, items):
+    def sample_G(self, items):
         # the batch contained mae feature maps in items["mae_feats"]
-        loss_dict = dict()
-        log_dict_g = dict()
         torch.cuda.empty_cache()
-        loss_G_all = torch.tensor(0.0, device=items['image'].device)
         _, sampled_gen_out_list = self.run_G(items)
         # split the return into gen_img_list and gen_unc_list
         if sampled_gen_out_list[0].shape[1] >= 2:
@@ -200,6 +197,14 @@ class Inpaint3DModel(pl.LightningModule):
         else:
             multi_view_mask_list = sampled_mask_list
         self.multi_view_mask_list = multi_view_mask_list
+        return sampled_gen_img_list, sampled_image_list, sampled_mask_list, sampled_gen_unc_list, gen_logits_list, gen_feats_list, multi_view_mask_list, actual_slices, as_patch, sampler_dict, sampled_coord_embeddings
+
+    def train_G(self, items, sampled_gen_img_list=None, sampled_image_list=None, sampled_mask_list=None, 
+                sampled_gen_unc_list=None, gen_logits_list=None, gen_feats_list=None, multi_view_mask_list=None, 
+                actual_slices=None, as_patch=False, sampler_dict=None, sampled_coord_embeddings=None):
+        loss_dict = dict()
+        log_dict_g = dict()
+        loss_G_all = torch.tensor(0.0, device=items['image'].device)
         adv_gen_loss = generator_loss(discr_fake_pred_list=gen_logits_list, mask_list=multi_view_mask_list, configs=self.adv_loss_config, as_patch=as_patch) # todo: implement this without considering mask
         loss_G_all += adv_gen_loss
         loss_dict['g_fake'] = adv_gen_loss
@@ -406,23 +411,15 @@ class Inpaint3DModel(pl.LightningModule):
         batch["sampler_dict"] = self.G.train_sampler.unpack_sampler_dict(batch["sampler_dict"])
 
         self.mae.eval()
-        g_opt, d_opt = self.optimizers()
-        g_sch, d_sch = self.lr_schedulers()
-        ######################
-        # Optimize Generator #
-        ######################
-        self.G.requires_grad_(True)
-        self.D.requires_grad_(False)
+
         with torch.no_grad():
             batch = self.mae.forward_batch_return_feature(batch, mae_feature_type=self.mae_config["mae_feature_type"], fake_forward=self.mae_config["debug_without_mae"])
             # the type can be single or multiple, and will be used in the generator according to its needed type
-        loss_g, loss_dict_g, log_dict_g = self.train_G(batch)
 
-        g_opt.zero_grad()
-        self.manual_backward(loss_g)
-        if batch_idx % self.N_accumulate == 0:
-            g_opt.step()
-            g_sch.step()
+        g_opt, d_opt = self.optimizers()
+        g_sch, d_sch = self.lr_schedulers()
+        all_outs = self.sample_G(batch)
+        
         ##########################
         # Optimize Discriminator #
         ##########################
@@ -433,19 +430,29 @@ class Inpaint3DModel(pl.LightningModule):
 
         # how did the pl know the loss_d should use d_opt to optimize? not g_opt?
         # my guess: when config the optimizer, the parameter is given, self.manual_backward, only the d can be optimized when calculating the loss_d
+        d_opt.zero_grad()
         if not self.return_list:
-            d_opt.zero_grad()
             self.manual_backward(loss_d)
-            if batch_idx % self.N_accumulate == 0:
-                d_opt.step()
-                d_sch.step()
         else:
-            d_opt.zero_grad()
             for loss_d_i in loss_d:
                 self.manual_backward(loss_d_i)
-            if batch_idx % self.N_accumulate == 0:
-                d_opt.step()
-                d_sch.step()
+        if batch_idx % self.N_accumulate == 0:
+            d_opt.step()
+            d_sch.step()
+
+        ######################
+        # Optimize Generator #
+        ######################
+        self.G.requires_grad_(True)
+        self.D.requires_grad_(False)
+        
+        loss_g, loss_dict_g, log_dict_g = self.train_G(batch, *all_outs)
+
+        g_opt.zero_grad()
+        self.manual_backward(loss_g)
+        if batch_idx % self.N_accumulate == 0:
+            g_opt.step()
+            g_sch.step()
 
         loss_dict = self.combine_g_d_loss_dict(loss_dict_g, loss_dict_d, log_dict_g, log_dict_d)
         train_loss_dict = add_prefix_to_keys(loss_dict, 'train/')
