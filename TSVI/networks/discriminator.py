@@ -4,6 +4,8 @@ import torch
 
 from .ffc2d import FFCNLayerDiscriminator
 
+from .modules import DownBlock, SN_Conv3d
+
 def create_discriminator(config):
     if config["type"] == "NLayerDisWith3DSupport":
         return NLayer3DDiscriminator(config)
@@ -15,8 +17,93 @@ def create_discriminator(config):
         return CombinedDiscriminator(config)
     elif config["type"] == "CombinedGLDiscriminator":
         return CombinedGLDiscriminator(config)
+    elif config["type"] == "UnetDiscriminator":
+        return UnetDiscriminator(config)
     else:
         return NotImplementedError
+
+
+def create_unet_discriminator(config):
+    ndf = 16
+    nfc_multi = {8: 8, 16: 4, 32: 2, 64: 1}
+    use_spectral_norm = True
+    nfc = {}
+    for k, v in nfc_multi.items():
+        nfc[k] = int(v * ndf)
+
+    # Network structure
+    blocks = nn.Sequential(
+        SN_Conv3d(1, nfc[64], 3, 1, 1, bias=False),
+        DownBlock(nfc[64], nfc[32], use_spectral_norm=use_spectral_norm),
+        DownBlock(nfc[32], nfc[16], use_spectral_norm=use_spectral_norm),
+        DownBlock(nfc[16], nfc[8], use_spectral_norm=use_spectral_norm),
+        SN_Conv3d(nfc[8], 1, 1, 1, 0, bias=False)
+    )
+
+    return blocks
+
+
+class UnetDiscriminator(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.D = create_unet_discriminator(config)
+        self.true_3d = True
+        self.config = config
+        self.use_coords = config.get("use_coords", False)
+
+    def forward_simple(self, std_slices):
+        # std_slices stands for 2d slices with shape (B, C, H, W)
+        mid_feats = []
+        n_dis_layers = len(self.D)
+        outs = None
+        for i, block in enumerate(self.D):
+            std_slices = block(std_slices)
+            if i != n_dis_layers - 1:  # the outs are not needed in mid_feats
+                mid_feats.append(std_slices)
+            else:
+                outs = std_slices
+        return outs, mid_feats
+
+    def forward_patch(self, slices, coords=None):
+        # shape: (B, C, H, W, D)
+        # return the outs and mid_feats
+        if coords is not None and self.use_coords:
+            if not self.use_coord_embeddings:
+                coords = coords[:, :3]  # only use the first 3 coords, not the embeddings
+            slices = torch.cat([slices, coords], dim=1)
+        outs, mid_feats = self.forward_simple(slices)
+        return outs, mid_feats
+
+    @staticmethod
+    def clone_list(tensor_list):
+        return [tensor.clone() for tensor in tensor_list]
+
+    def forward_list(self, slices_list, coords=None):
+        assert len(slices_list) == 3, "the length of slices list should be 3, the 3 views of the 3D volume"
+        # shape: (B, C, H, W, D)
+        assert len(slices_list[0].shape) == 5, "the shape of slices should be (B, C, H, W, D)"
+        outs_list = []
+        mid_feats_list = []
+        for i in range(3):
+            outs, mid_feats = self.forward_patch(slices_list[i], coords[i])
+            outs_list.append(outs)
+            mid_feats_list.append(mid_feats)
+        return outs_list, mid_feats_list
+
+    def forward(self, inputs, input_type="Patch3DSampler", coords=None, **kwargs):
+        # inputs: (B, C, H, W, D) tensor or a list of 3 tensors, each with shape (B, C, H, W, D)
+        # optional input_type: "SliceSampler" or "Patch3DSampler"
+        # the input type indicates the data shape type, but no sampling process is contained in discriminator
+        # the sampling process is done in the sampler, before fed into the discriminator
+        if input_type == "Patch3DSampler" or input_type == "LowRes3DSampler":
+            assert isinstance(inputs, list) and len(inputs) == 3, "the input type should be a list of 3 tensors"
+            return self.forward_list(inputs, coords)
+        else:
+            raise NotImplementedError("the input type is not supported")
+
+
+
+
 
 
 def create_global_rep_extractor(config):
