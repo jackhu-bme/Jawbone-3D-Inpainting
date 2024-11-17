@@ -241,5 +241,5 @@ class Generator(nn.Module):
         assert out.shape[2:] == (H, W,
                                  D), f"the shape of the output is not correct when testing, the shape is {out.shape[2:]}, but the target shape is {(H, W, D)}"
         # todo: empty the cache of the encoder
-        self.encoder.empty_cache()
+        self.empty_cache()
         return out

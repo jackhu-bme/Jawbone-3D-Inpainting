@@ -87,6 +87,8 @@ if __name__ == "__main__":
     SEED = 123
     torch.manual_seed(SEED)
     torch.cuda.manual_seed_all(SEED)
+
+    # torch.autograd.set_detect_anomaly(True)
     np.random.seed(SEED)
     random.seed(SEED)
 

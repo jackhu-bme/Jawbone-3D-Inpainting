@@ -416,6 +416,9 @@ class Inpaint3DModel(pl.LightningModule):
             batch = self.mae.forward_batch_return_feature(batch, mae_feature_type=self.mae_config["mae_feature_type"], fake_forward=self.mae_config["debug_without_mae"])
             # the type can be single or multiple, and will be used in the generator according to its needed type
 
+        self.G.requires_grad_(False)
+        self.D.requires_grad_(True)
+
         g_opt, d_opt = self.optimizers()
         g_sch, d_sch = self.lr_schedulers()
         all_outs = self.sample_G(batch)
@@ -423,8 +426,7 @@ class Inpaint3DModel(pl.LightningModule):
         ##########################
         # Optimize Discriminator #
         ##########################
-        self.G.requires_grad_(False)
-        self.D.requires_grad_(True)
+        
         # processing 1 or multiple layers in train_D
         loss_d, loss_dict_d, log_dict_d = self.train_D(batch, return_list=self.return_list)
 
@@ -440,11 +442,14 @@ class Inpaint3DModel(pl.LightningModule):
             d_opt.step()
             d_sch.step()
 
-        ######################
-        # Optimize Generator #
-        ######################
+        # exit()
+        # ######################
+        # # Optimize Generator #
+        # ######################
         self.G.requires_grad_(True)
         self.D.requires_grad_(False)
+
+        all_outs = self.sample_G(batch)
         
         loss_g, loss_dict_g, log_dict_g = self.train_G(batch, *all_outs)
 
