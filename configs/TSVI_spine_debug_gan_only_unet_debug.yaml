@@ -134,21 +134,21 @@ model:
       num_freqs: 12 # actually when no mlp is used, the coord embedding is not used
     Encoder:
       DownSampling:
-        type: Conv3DWithMAE
-        downsample:
+        type: Conv3D
+#        downsample:
           # the default kernel size of the first layer is 7(others 3), and the default stride is 2
-          norm_type: IN+SN
-          in_channels: 1
-          out_channels_final: 256
-          num_blocks: 4
-        mae_upsample:
-          # the default kernel size of all the layers are 3, and the default stride is 2
-          conv_type: GateConv3D # todo: compare with Conv3D
-          norm_type: IN+SN
-          in_channels: 384
-          middle_channels: 256
-          num_blocks: 3
-          mae_init_scale_factor: 2.0 # first upsample the h * w * d to 2h * 2w * 2d as the "original input", then start the aggregation
+        norm_type: IN+SN
+        in_channels: 1
+        out_channels_final: 256
+        num_blocks: 4
+#        mae_upsample:
+#          # the default kernel size of all the layers are 3, and the default stride is 2
+#          conv_type: GateConv3D # todo: compare with Conv3D
+#          norm_type: IN+SN
+#          in_channels: 384
+#          middle_channels: 256
+#          num_blocks: 3
+#          mae_init_scale_factor: 2.0 # first upsample the h * w * d to 2h * 2w * 2d as the "original input", then start the aggregation
           # type: Identity
       BottleNeck:
 #        type: SimpleConcat # add the pretrained mae feature with learnable weight
@@ -266,13 +266,14 @@ model:
     decay_rate: 0.5
     g_opt:
       type: Adam
-      lr: 1.0e-3
-      beta1: 0.0
+      lr: 1.0e-4
+      beta1: 0.5
       beta2: 0.999
     d_opt:
-      type: RMSprop
+      type: Adam
       lr: 1.0e-4
-      alpha: 0.99
+      beta1: 0.5
+      beta2: 0.999
   Options:
     ema:
       use_ema: false # store the ema parameters
