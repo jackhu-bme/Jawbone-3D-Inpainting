@@ -115,7 +115,7 @@ class Inpaint3DModel(pl.LightningModule):
         batch["image_shape"] = batch_shape[2:]
         batch["device"] = batch["image"].device
         if self.debug_representation:
-            batch["mask"] = torch.zeros_like(batch["mask"]) # masking non area!
+            batch["mask"] *= 0 # masking non area!
         batch["masked_image"] = batch["image"] * (1 - batch["mask"])
         return batch
 
@@ -185,7 +185,7 @@ class Inpaint3DModel(pl.LightningModule):
         self.sampled_image_list, sampled_image_list = items["sampled_image_list"], items["sampled_image_list"]
         self.sampled_coord_embeddings, sampled_coord_embeddings = items["sampled_coord_embeddings"], items["sampled_coord_embeddings"]
         self.sampler_dict, sampler_dict = items["sampler_dict"], items["sampler_dict"]
-        gen_logits_list, gen_feats_list = self.D(sampled_gen_img_list, input_type=sampler_dict["type"], coords=sampled_coord_embeddings, masked_img=items["masked_image"] ,sampler_dict=sampler_dict)
+        gen_logits_list, gen_feats_list = self.D(sampled_gen_img_list, input_type=sampler_dict["type"], coords=sampled_coord_embeddings, masked_img=items["masked_image"] ,sampler_dict=sampler_dict, mask=items["mask"])
         # for gen_logits_list, is a 3-element list, contain [axial_logits, coronal_logits, sagittal_logits]
         # for each logits, is a tensor with shape (B * slice_dim, C, h_6, w_6)
         # for gen_feats list, is a 3-element list of list, contain [axial_feats_list, coronal_feats_list, sagittal_feats_list]
@@ -217,7 +217,7 @@ class Inpaint3DModel(pl.LightningModule):
 
         # feature matching
         if self.loss_config['fm']['use_fm'] > 0 and self.loss_config['fm']['weight']:
-            _, real_feats_list = self.D(sampled_image_list, input_type=sampler_dict["type"], coords = sampled_coord_embeddings, masked_img=items["masked_image"] ,sampler_dict=sampler_dict)
+            _, real_feats_list = self.D(sampled_image_list, input_type=sampler_dict["type"], coords = sampled_coord_embeddings, masked_img=items["masked_image"] ,sampler_dict=sampler_dict, mask=items["mask"])
             fm_loss = feature_matching_loss(gen_feats_list, real_feats_list, multi_view_mask_list, configs=self.loss_config['fm'], as_patch=as_patch)
             loss_G_all += fm_loss
             loss_dict['fm'] = fm_loss
@@ -253,10 +253,10 @@ class Inpaint3DModel(pl.LightningModule):
             sampled_image.requires_grad_(do_GP)
         real_logits_list, _ = self.D.forward(self.sampled_image_list, input_type=self.sampler_dict["type"],
                                              coords=self.sampled_coord_embeddings, masked_img=items["masked_image"],
-                                             sampler_dict=items["sampler_dict"])
+                                             sampler_dict=items["sampler_dict"], mask=items["mask"])
         gen_logits_list, _ = self.D.forward([sampled_gen_img.detach() for sampled_gen_img in self.sampled_gen_img_list],
                                             input_type=self.sampler_dict["type"], coords=self.sampled_coord_embeddings,
-                                            masked_img = items["masked_image"], sampler_dict=items["sampler_dict"])
+                                            masked_img = items["masked_image"], sampler_dict=items["sampler_dict"], mask=items["mask"])
         dis_real_loss, grad_penalty = discriminator_real_loss(real_batch_list=self.sampled_image_list,
                                                               discr_real_pred_list=real_logits_list,
                                                               gp_coef=self.adv_loss_config['gp_coef'], do_GP=do_GP, configs=self.adv_loss_config)

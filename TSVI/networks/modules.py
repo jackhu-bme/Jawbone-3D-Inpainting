@@ -78,18 +78,18 @@ class ResBlock(nn.Module):
                 SN_Conv3d(in_channels, out_channels, 3, padding=1),
                 nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
                 nn.LeakyReLU(0.2),
-                SN_Conv3d(out_channels, out_channels, 3, padding=1),
-                nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
-                nn.LeakyReLU(0.2),
+                # SN_Conv3d(out_channels, out_channels, 3, padding=1),
+                # nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
+                # nn.LeakyReLU(0.2),
             ]
         else:
             conv_layers = [
                 nn.Conv3d(in_channels, out_channels, 3, padding=1),
                 nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
                 nn.LeakyReLU(0.2),
-                nn.Conv3d(out_channels, out_channels, 3, padding=1),
-                nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
-                nn.LeakyReLU(0.2),
+                # nn.Conv3d(out_channels, out_channels, 3, padding=1),
+                # nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
+                # nn.LeakyReLU(0.2),
             ]
         self.conv_layers = nn.Sequential(*conv_layers)
 

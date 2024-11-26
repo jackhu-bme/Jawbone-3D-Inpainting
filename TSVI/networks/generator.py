@@ -106,7 +106,7 @@ class TSVIGenerator(nn.Module):
 
 
 class Generator(nn.Module):
-    def __init__(self, config, ngf = 12, n_res_blocks = 2, channel_multipliers = [1,2,4,8,16], use_spectral_norm = True):
+    def __init__(self, config, ngf = 6, n_res_blocks = 1, channel_multipliers = [1,2,4,8,16], use_spectral_norm = True):
         super().__init__()
 
         self.train_sampler = create_sub_volume_sampler(config["Sampler"]["training"])
@@ -146,7 +146,7 @@ class Generator(nn.Module):
         # The middle of the U-Net
         self.middle_block = nn.Sequential(
             ResBlock(channels, channels, use_spectral_norm=True),
-            ResBlock(channels, channels, use_spectral_norm=True),
+            # ResBlock(channels, channels, use_spectral_norm=True),
         )
 
         # Decoder of the U-Net
@@ -241,5 +241,5 @@ class Generator(nn.Module):
         assert out.shape[2:] == (H, W,
                                  D), f"the shape of the output is not correct when testing, the shape is {out.shape[2:]}, but the target shape is {(H, W, D)}"
         # todo: empty the cache of the encoder
-        self.empty_cache()
+        # self.encoder.empty_cache()
         return out

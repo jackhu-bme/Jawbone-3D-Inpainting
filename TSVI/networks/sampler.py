@@ -358,7 +358,7 @@ class Patch3DSampler(nn.Module):
     def gen_random_start_index(batch_shape, patch_size):
         B, C, H, W, D = batch_shape
         H_p, W_p, D_p = patch_size
-        assert H >= H_p and W >= W_p and D >= D_p
+        assert H >= H_p and W >= W_p and D >= D_p, "H: {}, W: {}, D: {} should be larger than the patch size: {}".format(H, W, D, patch_size)
         start_h = torch.randint(0, H - H_p + 1, (B, ))
         start_w = torch.randint(0, W - W_p + 1, (B, ))
         start_d = torch.randint(0, D - D_p + 1, (B, ))
@@ -393,7 +393,7 @@ class Patch3DSampler(nn.Module):
         # input_tensor: (B, C, H, W, D), patch_size (P, P, P)
         B, C, H, W, D = input_tensor.shape
         # assert patch_size[0] == patch_size[1] == patch_size[2]
-        assert H >= patch_size[0] and W >= patch_size[1] and D >= patch_size[2]
+        assert H >= patch_size[0] and W >= patch_size[1] and D >= patch_size[2], "H: {}, W: {}, D: {} should be larger than the patch size: {}".format(H, W, D, patch_size)
         H_p, W_p, D_p = patch_size
 
         if random:
