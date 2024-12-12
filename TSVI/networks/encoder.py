@@ -765,6 +765,7 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
         super().__init__(config)
         # self.deconv = self.create_deconv(config["DBADeconv"])
         self.decoder = self.create_decoder(config["DBADeconv"])
+        self.quick_debug = config["quick_debug"]
         try:
             self.decoder_is_skip = self.decoder.skip_connection
         except Exception:
@@ -816,20 +817,23 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
         return nn.Sequential(*blocks)
 
     def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, **kwargs):
-        mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
-        mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
-        ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
-        stage_1_feats = ffc_feats + mae_feats_projected_1
-        # stage 2 is implemented in a residual way
-        ffc_feats_2 = self.ffc2(stage_1_feats + mae_feats_projected_2)
-        stage_2_feats = ffc_feats_2 + stage_1_feats
-        # mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
-        # mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
-        # ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
-        # stage_1_feats = ffc_feats + mae_feats_projected_2
-        # # stage 2 is implemented in a residual way
-        # ffc_feats_2 = self.ffc2(stage_1_feats)
-        # stage_2_feats = ffc_feats_2 + stage_1_feats
+        if not self.quick_debug:
+            mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
+            mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
+            ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
+            stage_1_feats = ffc_feats + mae_feats_projected_1
+            # stage 2 is implemented in a residual way
+            ffc_feats_2 = self.ffc2(stage_1_feats + mae_feats_projected_2)
+            stage_2_feats = ffc_feats_2 + stage_1_feats
+            # mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
+            # mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
+            # ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
+            # stage_1_feats = ffc_feats + mae_feats_projected_2
+            # # stage 2 is implemented in a residual way
+            # ffc_feats_2 = self.ffc2(stage_1_feats)
+            # stage_2_feats = ffc_feats_2 + stage_1_feats
+        else:
+            stage_2_feats = self.mae_feat_conv_1(mae_feats)
         if self.decoder_is_skip:
             up_sampled_feats = self.decoder(stage_2_feats, down_sample_feats)
         else:
