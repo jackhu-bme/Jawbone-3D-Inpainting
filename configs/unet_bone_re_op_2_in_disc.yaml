@@ -1,6 +1,6 @@
 datamodule:
     train:
-        batch_size: 2
+        batch_size: 1
         num_workers: 4
     val:
         batch_size: 1
@@ -84,11 +84,12 @@ datamodule:
                       k: 32  # same as the patch size
 
 model:
+  debug_representation: True
   PretrainedMAE3D:
-    pretrained_path: ./MAE3d/pretrained_weights/strong_aug_spine_down_4_ps32/checkpoint_0029.pth.tar
-    debug_without_mae: false
+    pretrained_path: /mnt/INSPUR_storage/huyuqi/MAE/MAE3d_adaptive/outputs/mae3d_bone_down_2/ckpts/checkpoint_0000.pth.tar
+    debug_without_mae: False
     mae_feature_type: single_with_intensity # single, multi, none, single_with_intensity
-    roi_x: 160
+    roi_x: 256
     roi_y: 96
     roi_z: 96
     arch: vit_base
@@ -117,7 +118,7 @@ model:
             align_corners: false
           - type: Patch3DSampler
             tag: patch
-            patch_size: [ 96, 96, 160 ]
+            patch_size: [ 256, 96, 96  ]
             align_corners: false
           - type: LowRes3DSampler
             tag: low_res

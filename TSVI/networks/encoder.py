@@ -10,6 +10,8 @@ from .ffc3d import NLayerFFCResNet
 
 from .sampler import get_rescaled_coords_by_shape
 
+from .modules import ResBlock
+
 # Conv support use or not spectral norm
 class Conv(nn.Module):
     def __init__(self, in_channels, out_channels, kernel_size=3, stride=1, padding=1, transpose=False,
@@ -78,7 +80,8 @@ class ConvDownSample(nn.Module):
             # test scale: teeth data, (480, 320, 320)
             self.create_norm_layer(config["norm_type"], out_channels),
             # nn.ReLU(True)
-            nn.LeakyReLU(0.2, True)
+            nn.LeakyReLU(0.2, True),
+            ResBlock(out_channels, out_channels, use_spectral_norm=self.use_spectral_norm)
         )
         blocks.append(block)
         # other layers
@@ -89,7 +92,8 @@ class ConvDownSample(nn.Module):
                 Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=2, padding=1, use_spectral_norm=self.use_spectral_norm),
                 self.create_norm_layer(config["norm_type"], out_channels),
                 # nn.ReLU(True)
-                nn.LeakyReLU(0.2, True)
+                nn.LeakyReLU(0.2, True),
+                ResBlock(out_channels, out_channels, use_spectral_norm=self.use_spectral_norm)
             )
             blocks.append(block)
         return nn.Sequential(*blocks)
@@ -810,7 +814,8 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
             blocks.append(nn.Sequential(
                 self.create_upsample_block(in_channels, out_channels),
                 nn.BatchNorm3d(out_channels),
-                nn.LeakyReLU(0.2)
+                nn.LeakyReLU(0.2),
+                ResBlock(out_channels, out_channels, use_spectral_norm=True)
             ))
             in_channels = out_channels
         return nn.Sequential(*blocks)

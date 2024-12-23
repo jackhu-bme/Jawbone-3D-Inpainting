@@ -85,7 +85,7 @@ class Inpaint3DTrainingDataset(Dataset):
         # conduct sampling and embedding on images and masks
         sampled_image_list = self.sampler.sample_image_by_dict(transformed_batch_data["image"], batch_sampler_dict)
         # this mask sampling process contain no interpolation, so the mask will be sampled in the same way as the image
-        sampled_mask_list = self.sampler.sample_image_by_dict(transformed_batch_data["mask"] * 0, batch_sampler_dict)
+        sampled_mask_list = self.sampler.sample_image_by_dict(transformed_batch_data["mask"], batch_sampler_dict)
         # the sampler_obj can not be used in the dataloader, so it should be removed, but this will be passed to the model later by parameter passing
         image_sampler_dict = batch_sampler_dict.copy()
         image_sampler_dict = self.sampler.pack_sampler_dict(image_sampler_dict)
