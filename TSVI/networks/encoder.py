@@ -315,9 +315,20 @@ class FeatureProcessor(nn.Module):
             sampled_mae_intensities = None
         # feature-level sampling and interpolation (outs are image-level features)
         if self.point_aggregation_type == "Interpolation":
-            # interpolate the encoded features to the same shape as the before down-sampled features
-            aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape, sampler_dict=sampler_dict)
-            aggregated_encoded_feats_multi_views = [sampler.interpolate_sampled_feats(encoded_feat, size=image_shape, sampler_dict=sampler_dict) for encoded_feat in encoded_feats]
+            # aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape,
+            #                                                                      sampler_dict=sampler_dict)
+            # aggregated_encoded_feats_multi_views = [
+            #     sampler.interpolate_sampled_feats(encoded_feat, size=image_shape, sampler_dict=sampler_dict) for
+            #     encoded_feat in encoded_feats]
+            if sampler_dict["type"] == "Patch3DSampler" and mae_feats.shape[2:] == image_shape:
+                # directly use the mae_feats as the aggregated features
+                aggregated_mae_feats_multi_views = [mae_feats, ] * 3
+                aggregated_encoded_feats_multi_views = [encoded_feat for encoded_feat in encoded_feats]
+                # just to debug in v7 exp
+            else:
+                # interpolate the encoded features to the same shape as the before down-sampled features
+                aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape, sampler_dict=sampler_dict)
+                aggregated_encoded_feats_multi_views = [sampler.interpolate_sampled_feats(encoded_feat, size=image_shape, sampler_dict=sampler_dict) for encoded_feat in encoded_feats]
         elif self.point_aggregation_type == "Nearest":
             aggregated_mae_feats_multi_views = sampler.interpolate_sampled_feats(mae_feats, size=image_shape,
                                                                                  sampler_dict=sampler_dict, nearest=True)
@@ -773,6 +784,7 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
             self.decoder_is_skip = self.decoder.skip_connection
         except Exception:
             self.decoder_is_skip = False
+        self.quick_debug = config.get("quick_debug", False)
 
     @staticmethod
     def create_upsample_block(in_channels, out_channels, scale_factor=2.0):
@@ -821,20 +833,23 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
         return nn.Sequential(*blocks)
 
     def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, **kwargs):
-        mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
-        mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
-        ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
-        stage_1_feats = ffc_feats + mae_feats_projected_1
-        # stage 2 is implemented in a residual way
-        ffc_feats_2 = self.ffc2(stage_1_feats + mae_feats_projected_2)
-        stage_2_feats = ffc_feats_2 + stage_1_feats
-        # mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
-        # mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
-        # ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
-        # stage_1_feats = ffc_feats + mae_feats_projected_2
-        # # stage 2 is implemented in a residual way
-        # ffc_feats_2 = self.ffc2(stage_1_feats)
-        # stage_2_feats = ffc_feats_2 + stage_1_feats
+        if not self.quick_debug:
+            mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
+            mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
+            ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
+            stage_1_feats = ffc_feats + mae_feats_projected_1
+            # stage 2 is implemented in a residual way
+            ffc_feats_2 = self.ffc2(stage_1_feats + mae_feats_projected_2)
+            stage_2_feats = ffc_feats_2 + stage_1_feats
+            # mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
+            # mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
+            # ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
+            # stage_1_feats = ffc_feats + mae_feats_projected_2
+            # # stage 2 is implemented in a residual way
+            # ffc_feats_2 = self.ffc2(stage_1_feats)
+            # stage_2_feats = ffc_feats_2 + stage_1_feats
+        else:
+            stage_2_feats = self.mae_feat_conv_1(mae_feats)
         if self.decoder_is_skip:
             up_sampled_feats = self.decoder(stage_2_feats, down_sample_feats)
         else:
