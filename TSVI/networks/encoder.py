@@ -69,18 +69,20 @@ class ConvDownSample(nn.Module):
     def create_blocks(self, config):
         blocks = []
         # first layer
+        in_channels = config["in_channels"]
         out_channels = int(config["out_channels_final"] / (2 ** (config["num_blocks"] - 1)))
         block = nn.Sequential(
-            nn.ReflectionPad3d(3),
-            Conv(in_channels=config["in_channels"], out_channels=out_channels, kernel_size=7, stride=2, padding=0, use_spectral_norm=self.use_spectral_norm),
-            # currently using kernel_size=7 (padding=3), if need to consume less GPU memory, can change to kernel_size=5  (padding=2) / 3 (padding=1)
-            # when using kernel size=7 might be too huge for the first layer, so need to tune this in the future
-            # when batch_size=4, this consumes 23G(peak) 8G(final) GPU memory for this layer simple (precision of torch: float32)
-            # only this layer cost
-            # test scale: teeth data, (480, 320, 320)
-            self.create_norm_layer(config["norm_type"], out_channels),
-            # nn.ReLU(True)
-            nn.LeakyReLU(0.2, True),
+            SN_Conv3d(in_channels, out_channels, 3, padding=1),
+            # nn.ReflectionPad3d(3),
+            # Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=7, stride=2, padding=0, use_spectral_norm=self.use_spectral_norm),
+            # # currently using kernel_size=7 (padding=3), if need to consume less GPU memory, can change to kernel_size=5  (padding=2) / 3 (padding=1)
+            # # when using kernel size=7 might be too huge for the first layer, so need to tune this in the future
+            # # when batch_size=4, this consumes 23G(peak) 8G(final) GPU memory for this layer simple (precision of torch: float32)
+            # # only this layer cost
+            # # test scale: teeth data, (480, 320, 320)
+            # self.create_norm_layer(config["norm_type"], out_channels),
+            # # nn.ReLU(True)
+            # nn.LeakyReLU(0.2, True),
             ResBlock(out_channels, out_channels, use_spectral_norm=self.use_spectral_norm)
         )
         blocks.append(block)
@@ -89,11 +91,11 @@ class ConvDownSample(nn.Module):
             in_channels = out_channels # same as the last layer
             out_channels = in_channels * 2
             block = nn.Sequential(
-                Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=2, padding=1, use_spectral_norm=self.use_spectral_norm),
-                self.create_norm_layer(config["norm_type"], out_channels),
-                # nn.ReLU(True)
-                nn.LeakyReLU(0.2, True),
-                ResBlock(out_channels, out_channels, use_spectral_norm=self.use_spectral_norm)
+                DownBlock(in_channels, in_channels, use_spectral_norm=self.use_spectral_norm),
+                # Conv(in_channels=in_channels, out_channels=out_channels, kernel_size=3, stride=2, padding=1, use_spectral_norm=self.use_spectral_norm),
+                # self.create_norm_layer(config["norm_type"], out_channels),
+                # nn.LeakyReLU(0.2, True),
+                ResBlock(in_channels, out_channels, use_spectral_norm=self.use_spectral_norm)
             )
             blocks.append(block)
         return nn.Sequential(*blocks)
@@ -755,6 +757,7 @@ class SkipDecoder(nn.Module):
         start_channels = config["in_channels"]
         channels_list = []
         use_spectral_norm = config.get("use_spectral_norm", False)
+        self.middle_block = ResBlock(start_channels,  start_channels, use_spectral_norm=True)
         for i in range(levels):
             channels_list.append(start_channels // (2 ** i))
         for i in range(levels):  # levels in reverse order
@@ -763,13 +766,19 @@ class SkipDecoder(nn.Module):
                                    use_spectral_norm=use_spectral_norm)]
             channels = channels_list[i]
             # After last residual block, up-sample at all levels except for the first one
-            out_channels = channels // 2 if i != levels - 1 else final_channels
+            out_channels = channels // 2  # if i != levels - 1 else final_channels
             dec_layers.append(UpBlock(channels, out_channels, use_spectral_norm=use_spectral_norm))
+            if i == levels - 1:
+                dec_layers.append(SN_Conv3d(out_channels, final_channels, 3, padding=1))
+                dec_layers.append(nn.Tanh())
             # Add them to the decoder of the U-Net
             self.decoder_blocks.append(nn.Sequential(*dec_layers))
 
 
-    def forward(self, x, downsample_feats):
+
+    def forward(self, stage_2_feats, downsample_feats):
+        # currently do not use stage_2_Feats for debugging
+        x = self.middle_block(downsample_feats[-1])
         for module in self.decoder_blocks:
             x = torch.cat([x, downsample_feats.pop()], dim=1)
             x = module(x)
