@@ -22,7 +22,7 @@ datamodule:
         mask:
             type: mixed
             paired_ratio: 0.1
-            segmentation_mask_json: segmentation_mask_list_tmp_raw_new.json
+            segmentation_mask_json: segmentation_mask_list_tmp_raw.json
         transforms:
             train:
                 name: strong # strong, weak, none

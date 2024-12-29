@@ -10,7 +10,7 @@ from .ffc3d import NLayerFFCResNet
 
 from .sampler import get_rescaled_coords_by_shape
 
-from .modules import ResBlock
+from .modules import ResBlock, DownBlock, UpBlock, SN_Conv3d
 
 # Conv support use or not spectral norm
 class Conv(nn.Module):
@@ -664,85 +664,85 @@ class DoubleFFCDoubleAggregateBottleNeck(nn.Module):
 
 
 
-def SN_Conv3d(*args, **kwargs):
-    return spectral_norm(nn.Conv3d(*args, **kwargs))
-
-def SN_Linear(*args, **kwargs):
-    return spectral_norm(nn.Linear(*args, **kwargs))
+# def SN_Conv3d(*args, **kwargs):
+#     return spectral_norm(nn.Conv3d(*args, **kwargs))
+#
+# def SN_Linear(*args, **kwargs):
+#     return spectral_norm(nn.Linear(*args, **kwargs))
 
 
 # -----------------------------------------------
 #                 Basic Modules
 # -----------------------------------------------
 
-# Vanilla ResNet block
-class ResBlock(nn.Module):
-    def __init__(self, in_channels: int, out_channels: int = None, use_spectral_norm: bool = True):
-        """
-        :param in_channels: is the number of channels in the input
-        :param out_channels: is the number of channels in the output
-        """
-        super().__init__()
-        if out_channels is None:
-            out_channels = in_channels
-
-        # Two successive convolutional layers
-        if use_spectral_norm:
-            conv_layers = [
-                SN_Conv3d(in_channels, out_channels, 3, padding=1),
-                nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
-                nn.LeakyReLU(0.2),
-                SN_Conv3d(out_channels, out_channels, 3, padding=1),
-                nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
-                nn.LeakyReLU(0.2),
-            ]
-        else:
-            conv_layers = [
-                nn.Conv3d(in_channels, out_channels, 3, padding=1),
-                nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
-                nn.LeakyReLU(0.2),
-                nn.Conv3d(out_channels, out_channels, 3, padding=1),
-                nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
-                nn.LeakyReLU(0.2),
-            ]
-        self.conv_layers = nn.Sequential(*conv_layers)
-
-        # `in_channels` to `out_channels` mapping layer for residual connection
-        if in_channels != out_channels:
-            if use_spectral_norm:
-                self.shortcut = SN_Conv3d(in_channels, out_channels, 1, stride=1, padding=0)
-            else:
-                self.shortcut = nn.Conv3d(in_channels, out_channels, 1, stride=1, padding=0)
-        else:
-            self.shortcut = nn.Identity()
-
-    def forward(self, x: torch.Tensor):
-        """
-        :param x: is the input feature map with shape `[batch_size, in_channels, depth, height, width]`
-        """
-        return self.shortcut(x) + self.conv_layers(x)
-
-
-# Upsampling layer
-class UpBlock(nn.Module):
-    def __init__(self, in_channels, out_channels, use_spectral_norm=False):
-        super().__init__()
-
-        if use_spectral_norm:
-            self.main = nn.Sequential(
-                nn.LeakyReLU(0.2),
-                nn.Upsample(scale_factor=2, mode='trilinear'),
-                SN_Conv3d(in_channels, out_channels, 3, 1, 1, bias=False),
-            )
-        else:
-            self.main = nn.Sequential(
-                nn.LeakyReLU(0.2),
-                nn.Upsample(scale_factor=2, mode='trilinear'),
-                nn.Conv3d(in_channels, out_channels, 3, 1, 1, bias=False),
-            )
-
-    def forward(self, feat):
-        return self.main(feat)
+# # Vanilla ResNet block
+# class ResBlock(nn.Module):
+#     def __init__(self, in_channels: int, out_channels: int = None, use_spectral_norm: bool = True):
+#         """
+#         :param in_channels: is the number of channels in the input
+#         :param out_channels: is the number of channels in the output
+#         """
+#         super().__init__()
+#         if out_channels is None:
+#             out_channels = in_channels
+#
+#         # Two successive convolutional layers
+#         if use_spectral_norm:
+#             conv_layers = [
+#                 SN_Conv3d(in_channels, out_channels, 3, padding=1),
+#                 nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
+#                 nn.LeakyReLU(0.2),
+#                 SN_Conv3d(out_channels, out_channels, 3, padding=1),
+#                 nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
+#                 nn.LeakyReLU(0.2),
+#             ]
+#         else:
+#             conv_layers = [
+#                 nn.Conv3d(in_channels, out_channels, 3, padding=1),
+#                 nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
+#                 nn.LeakyReLU(0.2),
+#                 nn.Conv3d(out_channels, out_channels, 3, padding=1),
+#                 nn.InstanceNorm3d(out_channels, eps=1e-6, affine=False),
+#                 nn.LeakyReLU(0.2),
+#             ]
+#         self.conv_layers = nn.Sequential(*conv_layers)
+#
+#         # `in_channels` to `out_channels` mapping layer for residual connection
+#         if in_channels != out_channels:
+#             if use_spectral_norm:
+#                 self.shortcut = SN_Conv3d(in_channels, out_channels, 1, stride=1, padding=0)
+#             else:
+#                 self.shortcut = nn.Conv3d(in_channels, out_channels, 1, stride=1, padding=0)
+#         else:
+#             self.shortcut = nn.Identity()
+#
+#     def forward(self, x: torch.Tensor):
+#         """
+#         :param x: is the input feature map with shape `[batch_size, in_channels, depth, height, width]`
+#         """
+#         return self.shortcut(x) + self.conv_layers(x)
+#
+#
+# # Upsampling layer
+# class UpBlock(nn.Module):
+#     def __init__(self, in_channels, out_channels, use_spectral_norm=False):
+#         super().__init__()
+#
+#         if use_spectral_norm:
+#             self.main = nn.Sequential(
+#                 nn.LeakyReLU(0.2),
+#                 nn.Upsample(scale_factor=2, mode='trilinear'),
+#                 SN_Conv3d(in_channels, out_channels, 3, 1, 1, bias=False),
+#             )
+#         else:
+#             self.main = nn.Sequential(
+#                 nn.LeakyReLU(0.2),
+#                 nn.Upsample(scale_factor=2, mode='trilinear'),
+#                 nn.Conv3d(in_channels, out_channels, 3, 1, 1, bias=False),
+#             )
+#
+#     def forward(self, feat):
+#         return self.main(feat)
 
 class SkipDecoder(nn.Module):
     def __init__(self, config):
