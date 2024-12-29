@@ -760,16 +760,18 @@ class SkipDecoder(nn.Module):
         self.middle_block = ResBlock(start_channels,  start_channels, use_spectral_norm=True)
         for i in range(levels):
             channels_list.append(start_channels // (2 ** i))
-        for i in range(levels):  # levels in reverse order
+        channels = channels_list[0]
+        for i in range(levels):
             # Add residual block: [previous channels + skip connections --> current channels]
-            dec_layers = [ResBlock(channels_list[i] * 2, channels_list[i],
+            dec_layers = [ResBlock(channels_list[i] + channels, channels_list[i],
                                    use_spectral_norm=use_spectral_norm)]
             channels = channels_list[i]
             # After last residual block, up-sample at all levels except for the first one
-            out_channels = channels // 2  # if i != levels - 1 else final_channels
-            dec_layers.append(UpBlock(channels, out_channels, use_spectral_norm=use_spectral_norm))
+            # out_channels = channels // 2  # if i != levels - 1 else final_channels
+            if i != levels - 1:
+                dec_layers.append(UpBlock(channels, channels, use_spectral_norm=use_spectral_norm))
             if i == levels - 1:
-                dec_layers.append(SN_Conv3d(out_channels, final_channels, 3, padding=1))
+                dec_layers.append(SN_Conv3d(channels, final_channels, 3, padding=1))
                 dec_layers.append(nn.Tanh())
             # Add them to the decoder of the U-Net
             self.decoder_blocks.append(nn.Sequential(*dec_layers))

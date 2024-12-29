@@ -1,6 +1,6 @@
 datamodule:
     train:
-        batch_size: 4
+        batch_size: 2
         num_workers: 4
     val:
         batch_size: 1
@@ -131,8 +131,8 @@ model:
         align_corners: false
     CoordEmbedder:
       type: FourierEmbedder
-      max_freq_log2: 11
-      num_freqs: 12 # actually when no mlp is used, the coord embedding is not used
+      max_freq_log2: 1
+      num_freqs: 2 # actually when no mlp is used, the coord embedding is not used
     Encoder:
       DownSampling:
         type: Conv3D
@@ -174,7 +174,7 @@ model:
           type: DBADeconv
           in_channels: 96
           # default is to up-sample by factor 2.0 per layer
-          num_blocks: 4
+          num_blocks: 5
           num_outs: 1
           use_spectral_norm: True
           norm_type: IN+SN
