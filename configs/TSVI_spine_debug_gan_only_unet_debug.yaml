@@ -134,25 +134,27 @@ model:
       num_freqs: 12 # actually when no mlp is used, the coord embedding is not used
     Encoder:
       DownSampling:
-        type: Conv3DWithMAE
-        downsample:
+        type: Conv3D
+        input_mask: true
+#        downsample:
           # the default kernel size of the first layer is 7(others 3), and the default stride is 2
-          norm_type: IN+SN
-          in_channels: 1
-          out_channels_final: 256
-          num_blocks: 4
-        mae_upsample:
-          # the default kernel size of all the layers are 3, and the default stride is 2
-          conv_type: GateConv3D # todo: compare with Conv3D
-          norm_type: IN+SN
-          in_channels: 384
-          middle_channels: 256
-          num_blocks: 3
-          mae_init_scale_factor: 2.0 # first upsample the h * w * d to 2h * 2w * 2d as the "original input", then start the aggregation
+        norm_type: IN+SN
+        in_channels: 2
+        out_channels_final: 256
+        num_blocks: 4
+#        mae_upsample:
+#          # the default kernel size of all the layers are 3, and the default stride is 2
+#          conv_type: GateConv3D # todo: compare with Conv3D
+#          norm_type: IN+SN
+#          in_channels: 384
+#          middle_channels: 256
+#          num_blocks: 3
+#          mae_init_scale_factor: 2.0 # first upsample the h * w * d to 2h * 2w * 2d as the "original input", then start the aggregation
           # type: Identity
       BottleNeck:
 #        type: SimpleConcat # add the pretrained mae feature with learnable weight
         type: DBADeconv # add the pretrained mae feature with learnable weight
+        quick_debug: True
         mae_feat_conv:
           type: TransposeConv3D
           in_channels: 384
@@ -196,27 +198,27 @@ model:
     return_list: false
     slice_dis:
       type: NLayerDisWith3DSupport  # support both 2d image slice and 3d image patch
-      in_channels: 76 # intensity(1) + coord embedding(3 * 12* 2 + 3) todo: check if the coord embedding will be needed in the future
+      in_channels: 1 # intensity(1) + coord embedding(3 * 12* 2 + 3) todo: check if the coord embedding will be needed in the future
       middle_start_channels: 64
       out_channels: 1
       num_middle_layers: 4  # all layers: first layer(1) + middle_layers(n) + last layer(1), all (n+2) layers
       kernel_size: 3
       init_kernel_size: 7
       norm_type: IN+SN  # batch norm + spectral norm
-      use_coords: true
-      use_coord_embeddings: true
+      use_coords: false
+      use_coord_embeddings: false
       last_act: Sigmoid
     patch_dis:
       type: NLayerTrue3DDiscriminator # support 3d image patch only
-      in_channels: 76 # intensity(1) + coord embedding(3 * 12* 2 + 3) todo: check if the coord embedding will be needed in the future
+      in_channels: 1 # intensity(1) + coord embedding(3 * 12* 2 + 3) todo: check if the coord embedding will be needed in the future
       middle_start_channels: 64
       out_channels: 1
       num_middle_layers: 3  # all layers: first layer(1) + middle_layers(n) + last layer(1), all (n+2) layers
       kernel_size: 3
       init_kernel_size: 7
       norm_type: IN+SN  # batch norm + spectral norm
-      use_coords: true
-      use_coord_embeddings: true
+      use_coords: false
+      use_coord_embeddings: false
       last_act: Sigmoid
     low_res_dis:
       type: NLayerTrue3DDiscriminator # support 3d image patch only
@@ -266,13 +268,14 @@ model:
     decay_rate: 0.5
     g_opt:
       type: Adam
-      lr: 1.0e-3
-      beta1: 0.0
+      lr: 1.0e-4
+      beta1: 0.5
       beta2: 0.999
     d_opt:
-      type: RMSprop
+      type: Adam
       lr: 1.0e-4
-      alpha: 0.99
+      beta1: 0.5
+      beta2: 0.999
   Options:
     ema:
       use_ema: false # store the ema parameters

@@ -61,6 +61,7 @@ class ConvDownSample(nn.Module):
         super().__init__()
         self.config = config
         self.use_spectral_norm = (config["norm_type"] in ["SpectralNorm3D", "BN+SN", "IN+SN"])
+        self.input_mask = config.get("input_mask", False)
         self.blocks = self.create_blocks(config)
 
 
@@ -114,6 +115,9 @@ class ConvDownSample(nn.Module):
 
     def forward_multi_features(self, x, *args, **kwargs):
         feature_maps = []
+        if kwargs.get("mask", None) is not None and self.input_mask:
+            mask = kwargs["mask"]
+            x = torch.cat([x, mask], dim=1)
         for block in self.blocks:
             x = block(x)
             feature_maps.append(x)
@@ -124,6 +128,7 @@ class ConvDownSampleWithMAE(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.config = config
+        self.input_mask = config.get("input_mask", False)
         self.aggregate_start_ind = config["downsample"]["num_blocks"] - config["mae_upsample"]["num_blocks"]
         self.downsample_blocks = self.create_downsample_blocks(config["downsample"])
         self.mae_upsample_n = np.log2(config["mae_upsample"]["mae_init_scale_factor"]).astype(np.int32)
@@ -205,6 +210,9 @@ class ConvDownSampleWithMAE(nn.Module):
 
     def forward(self, x, mae_feats, *args, **kwargs):
         # generate the upsample feats from mae_feats
+        if kwargs.get("mask", None) is not None and self.input_mask:
+            mask = kwargs["mask"]
+            x = torch.cat([x, mask], dim=1)
         mae_upsample_feats = [mae_feats, ]
         tmp_feats = mae_feats
         for i, block in enumerate(self.mae_upsample_blocks):
@@ -765,7 +773,7 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
         super().__init__(config)
         # self.deconv = self.create_deconv(config["DBADeconv"])
         self.decoder = self.create_decoder(config["DBADeconv"])
-        self.quick_debug = config["quick_debug"]
+        self.quick_debug = config.get("quick_debug", False)
         try:
             self.decoder_is_skip = self.decoder.skip_connection
         except Exception:
@@ -817,7 +825,10 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
         return nn.Sequential(*blocks)
 
     def forward(self, mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, **kwargs):
-        if not self.quick_debug:
+        if self.quick_debug:
+            # stage_2_feats = down_sample_feats[-1]
+            stage_2_feats = down_sample_feats[-1]
+        else:
             mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
             mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
             ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
@@ -825,15 +836,13 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
             # stage 2 is implemented in a residual way
             ffc_feats_2 = self.ffc2(stage_1_feats + mae_feats_projected_2)
             stage_2_feats = ffc_feats_2 + stage_1_feats
-            # mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
-            # mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
-            # ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
-            # stage_1_feats = ffc_feats + mae_feats_projected_2
-            # # stage 2 is implemented in a residual way
-            # ffc_feats_2 = self.ffc2(stage_1_feats)
-            # stage_2_feats = ffc_feats_2 + stage_1_feats
-        else:
-            stage_2_feats = self.mae_feat_conv_1(mae_feats)
+        # mae_feats_projected_1 = self.mae_feat_conv_1(mae_feats)
+        # mae_feats_projected_2 = self.mae_feat_conv_2(mae_feats)
+        # ffc_feats = self.ffc1(mae_feats_projected_1 + down_sample_feats[-1])
+        # stage_1_feats = ffc_feats + mae_feats_projected_2
+        # # stage 2 is implemented in a residual way
+        # ffc_feats_2 = self.ffc2(stage_1_feats)
+        # stage_2_feats = ffc_feats_2 + stage_1_feats
         if self.decoder_is_skip:
             up_sampled_feats = self.decoder(stage_2_feats, down_sample_feats)
         else:
@@ -877,7 +886,7 @@ class TSVI3DEncoder(nn.Module):
         self.test_downsample_cache = None   # avoid multi forward down-sampling of the same batch in test time
 
     def forward(self, batch, sampled_coord_embedding, sampler_dict):
-        down_sample_feats = self.DownSample.forward_multi_features(batch["masked_image"], batch["mae_feats"])
+        down_sample_feats = self.DownSample.forward_multi_features(batch["masked_image"], batch["mae_feats"], mask = batch["mask"])
         # torch.cuda.empty_cache()
         mae_feats = batch["mae_feats"]
         encoder_feats = self.BottleNeck(mae_feats, down_sample_feats, sampled_coord_embedding, sampler_dict, mae_intensities = batch["mae_intensities"])
