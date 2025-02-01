@@ -765,7 +765,7 @@ class DBADeconvBottleNeck(DoubleFFCDoubleAggregateBottleNeck):
         super().__init__(config)
         # self.deconv = self.create_deconv(config["DBADeconv"])
         self.decoder = self.create_decoder(config["DBADeconv"])
-        self.quick_debug = config["quick_debug"]
+        self.quick_debug = config.get("quick_debug", False)
         try:
             self.decoder_is_skip = self.decoder.skip_connection
         except Exception:
