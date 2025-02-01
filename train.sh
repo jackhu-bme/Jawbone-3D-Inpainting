@@ -3,4 +3,4 @@ eval "$(conda shell.bash hook)"
 cd ~/MAE/TSVI3D-sel
 source activate tsvi3d
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-CUDA_VISIBLE_DEVICES=1 python train.py -c configs/reop_TSVI_spine_debug_gan_only_unet_v7.yaml --exp_name TSVI_spine_debug_unet_v7
+CUDA_VISIBLE_DEVICES=4 python train.py -c configs/reop_TSVI_jaw_down_2_v20_v1.yaml --exp_name reop_TSVI_jaw_down_2_v20_v1
